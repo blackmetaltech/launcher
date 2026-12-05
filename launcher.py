@@ -28,8 +28,36 @@ ROOT = HERE.parent
 CONFIG = HERE / "games.json"
 LOGS = HERE / "logs"
 STOP_GRACE_S = 5
-COVER_W, COVER_H = 360, 168
-CARD_RADIUS = 12
+# Tiles keep this size at every window size; the grid changes its number of columns instead.
+TILE_W, TILE_H = 384, 420
+COVER_W, COVER_H = TILE_W, 216
+TILE_GAP, GRID_MARGIN = 18, 24
+CARD_RADIUS = 14
+INK_DARK, INK_LIGHT = "#0b0c10", "#ffffff"
+
+
+def columns(width):
+    """Tiles per line that fit in `width`; never fewer than two."""
+    return max(2, (width - 2 * GRID_MARGIN + TILE_GAP) // (TILE_W + TILE_GAP))
+
+
+def accent_rgb(accent):
+    """'#rrggbb' as 0..1 floats."""
+    return tuple(int(accent[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+def rgba(accent, alpha):
+    """A CSS colour: the accent at the given opacity."""
+    r, g, b = accent_rgb(accent)
+    return f"rgba({round(r * 255)},{round(g * 255)},{round(b * 255)},{alpha:g})"
+
+
+def ink_for(accent):
+    """Text colour that reads on the accent: dark on a light accent, white on a dark one."""
+    lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in accent_rgb(accent)]
+    luminance = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    return INK_DARK if luminance > 0.45 else INK_LIGHT
+
 BASE_CSS = """
 window { background-color: #12141a; }
 .titlebar { background-color: #0c0d12; border-color: #23262f; }

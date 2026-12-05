@@ -83,6 +83,22 @@ class RepoTest(unittest.TestCase):
         self.assertEqual(fresh.fresh, ["make", "play-fresh"])
 
 
+class LookTest(unittest.TestCase):
+    def test_columns_fit_fixed_tiles(self):
+        self.assertEqual(launcher.columns(900), 2)
+        self.assertEqual(launcher.columns(1240), 3)
+        self.assertEqual(launcher.columns(2000), 4)
+        self.assertEqual(launcher.columns(300), 2, "never fewer than two tiles")
+
+    def test_ink_follows_accent_brightness(self):
+        self.assertEqual(launcher.ink_for("#f2b705"), "#0b0c10")
+        self.assertEqual(launcher.ink_for("#2f6f8f"), "#ffffff")
+
+    def test_rgba_and_rgb(self):
+        self.assertEqual(launcher.rgba("#ff7a1a", 0.5), "rgba(255,122,26,0.5)")
+        self.assertEqual(launcher.accent_rgb("#000000"), (0, 0, 0))
+
+
 class LaunchTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
