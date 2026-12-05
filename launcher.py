@@ -41,8 +41,8 @@ INK_DARK, INK_LIGHT = "#0b0c10", "#ffffff"
 
 
 def columns(width):
-    """Tiles per line that fit in `width`; never fewer than two."""
-    return max(2, (width - 2 * GRID_MARGIN + TILE_GAP) // (TILE_W + 2 * PAD + TILE_GAP))
+    """Tiles per row that fit in a usable `width` (the room the tiles themselves get)."""
+    return max(1, (width + TILE_GAP) // (TILE_W + 2 * PAD + TILE_GAP))
 
 
 def accent_rgb(accent):
@@ -335,6 +335,12 @@ def button(label, icon, tooltip, css="", flat=True):
     return b
 
 
+def section_label(text):
+    label = Gtk.Label(label=text.upper(), halign=Gtk.Align.START, xalign=0, margin_left=6)
+    label.get_style_context().add_class("section")
+    return label
+
+
 def rounded_path(cr, x, y, wd, ht, r):
     r = min(r, wd / 2, ht / 2)
     cr.move_to(x + r, y)
@@ -533,40 +539,155 @@ class Launcher(Gtk.Application):
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css,
                                                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-        win = Gtk.ApplicationWindow(application=self, title="COBANANA", default_width=1240,
-                                    default_height=880)
+        self.win = win = Gtk.ApplicationWindow(application=self, title="COBANANA", default_width=1240,
+                                                default_height=880)
+        # Never narrower than two tiles side by side; tiles keep their size, so this is a hard floor.
+        self.min_width = 2 * TILE_W + 4 * PAD + 2 * GRID_MARGIN
+        win.set_app_paintable(True)  # the window's background is painted in on_draw_bg
+        win.connect("draw", self.on_draw_bg)
+
         header = Gtk.HeaderBar(title="COBANANA", subtitle="Engineering games on this machine",
                                show_close_button=True, decoration_layout=":minimize,maximize,close")
         header.get_style_context().add_provider(self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.variants = Gtk.Switch(active=True, valign=Gtk.Align.CENTER, tooltip_text=(
             "Show the extra worktree folders (other branches of a game)"))
-        self.variants.connect("state-set", lambda *_: self.grid.invalidate_filter())
+        self.variants.connect("state-set", lambda *_: self.show_variants(self.variants.get_active()))
         switch_label = Gtk.Label(label="Worktree variants", margin_right=8)
         switch_label.get_style_context().add_class("switchrow")
         header.pack_end(self.variants)
         header.pack_end(switch_label)
         win.set_titlebar(header)
 
-        self.grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
-                                column_spacing=14, row_spacing=14, min_children_per_line=1,
-                                max_children_per_line=3, margin=14, valign=Gtk.Align.START)
-        self.grid.set_filter_func(self._filter)
+        # Two shelves: the games, and below them the extra worktree folders of some of them.
+        self.sections = {kind: self.make_shelf() for kind in ("game", "variant")}
+        self.variants_block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.variants_block.pack_start(section_label("Worktree variants"), False, False, 0)
+        self.variants_block.pack_start(self.sections["variant"], False, False, 0)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=GRID_MARGIN)
+        content.pack_start(section_label("Games"), False, False, 0)
+        content.pack_start(self.sections["game"], False, False, 0)
+        content.pack_start(self.variants_block, False, False, 12)
+
         for g in games:
             card = Card(g, self)
             self.cards[g.slug] = card
-            self.grid.add(card)
+            self.add_to_shelf(self.sections["game" if g.kind == "game" else "variant"], card)
 
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
                                     vscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
-        scroll.add(self.grid)
+        scroll.add(content)
+        # Never narrower than two tiles, asked of the window manager for the scroll area (the
+        # window's content); hold_the_floor makes sure of it.
+        self.content = scroll
+        floor = Gdk.Geometry()
+        floor.min_width, floor.min_height = self.min_width, 480
+        win.set_geometry_hints(scroll, floor, Gdk.WindowHints.MIN_SIZE)
+        self.reflow_pending = False
+        self.width_now = 0
+        self.widening = False
+        scroll.connect("size-allocate", self.width_changed)
         win.add(scroll)
         win.show_all()
-        self.grid.invalidate_filter()
+        self.show_variants(True)
 
         threading.Thread(target=self._load_repo_info, daemon=True).start()
 
-    def _filter(self, child):
-        return child.get_child().game.kind == "game" or self.variants.get_active()
+    # -- layout ----------------------------------------------------------------
+    def make_shelf(self):
+        """A shelf of tiles. A GtkLayout on which reflow places each tile at exact coordinates:
+        its minimum is one tile wide, so the window can always shrink, and nothing in GTK's
+        width-for-height sizing gets a say about the tile size."""
+        shelf = Gtk.Layout()
+        shelf.set_hexpand(True)
+        shelf.set_valign(Gtk.Align.START)
+        shelf.cards = []
+        shelf.places = []  # (card, column, row) of the current layout
+        shelf.columns_now = (0, 0)
+        return shelf
+
+    @staticmethod
+    def add_to_shelf(shelf, card):
+        shelf.cards.append(card)
+        shelf.put(card, 0, 0)
+
+    def reflow(self, width):
+        """Lay the tiles out: as many per row as go in `width`, the rows centred. Deferred to
+        idle: moving tiles while GTK is still allocating them upsets the layout."""
+        if self.reflow_pending:
+            return
+        self.reflow_pending = True
+
+        def apply():
+            self.reflow_pending = False
+            pitch_x, pitch_y = TILE_W + 2 * PAD + TILE_GAP, TILE_H + 2 * PAD + 8
+            # From the scroll area's width, not each shelf's allocation: an idle callback can run
+            # before GTK has given the shelf its new width.
+            width = self.width_now - 2 * GRID_MARGIN
+            for shelf in self.sections.values():
+                if not shelf.get_mapped() or width < TILE_W + 2 * PAD:  # hidden: keep its layout
+                    continue
+                n = columns(width)
+                side = max(0, (width - n * pitch_x) // 2)
+                if (n, side) == shelf.columns_now:
+                    continue  # nothing moved: resizing the shelf again would never let the layout settle
+                shelf.places = []
+                for i, card in enumerate(shelf.cards):
+                    col, row = i % n, i // n
+                    shelf.move(card, side + col * pitch_x, row * pitch_y)
+                    shelf.places.append((card, col, row))
+                height = ((len(shelf.cards) + n - 1) // n) * pitch_y
+                shelf.set_size(TILE_W + 2 * PAD, height)
+                shelf.set_size_request(TILE_W + 2 * PAD, height)  # what GTK asks for: one tile wide
+                shelf.columns_now = (n, side)
+            self.win.queue_draw()
+            return False
+
+        GLib.idle_add(apply)
+
+    def width_changed(self, _scroll, allocation):
+        changed = allocation.width != self.width_now
+        self.width_now = allocation.width
+        if changed:  # a height change alone never moves a tile
+            self.reflow(allocation.width)
+            self.hold_the_floor(allocation)
+
+    def hold_the_floor(self, event):
+        """Widen the window back when its content has shrunk below two tiles. The window manager
+        is asked for that floor through the size hints, but it counts the decorations' shadow, so
+        this makes sure. Called with the content's real width, after GTK has measured it."""
+        self.last_configure = (event.width, event.height)
+        missing = self.min_width - event.width
+        if event.width > 1 and self.win.get_mapped() and missing > 1 and not self.widening:
+            self.widening = True
+
+            def widen():
+                self.widening = False
+                self.win.resize(self.win.get_size()[0] + missing, self.win.get_size()[1])
+
+            GLib.idle_add(widen)
+
+    def show_variants(self, on):
+        self.variants_block.set_visible(on)
+        if on:
+            self.reflow(self.width_now)  # a shelf that was hidden has no layout yet
+
+    def on_draw_bg(self, _widget, cr):
+        """Near-black, with a soft pool of each game's colour behind its tile."""
+        wd, ht = self.win.get_allocated_width(), self.win.get_allocated_height()
+        cr.set_source_rgb(0.039, 0.043, 0.059)  # #0a0b0f
+        cr.paint()
+        for card in self.cards.values():
+            if not card.get_mapped():
+                continue
+            x, y = card.translate_coordinates(self.win, 0, 0)
+            cx, cy = x + card.get_allocated_width() / 2, y + 60
+            glow = cairo.RadialGradient(cx, cy, 0, cx, cy, 330)
+            r, g, b = accent_rgb(card.game.accent)
+            glow.add_color_stop_rgba(0, r, g, b, 0.17 if card.game.kind == "game" else 0.10)
+            glow.add_color_stop_rgba(1, r, g, b, 0)
+            cr.set_source(glow)
+            cr.paint()
+        return False  # let the widgets paint on top
 
     def _load_repo_info(self):
         for card in list(self.cards.values()):

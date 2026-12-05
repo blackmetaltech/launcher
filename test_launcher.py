@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -89,7 +90,7 @@ class LookTest(unittest.TestCase):
         self.assertEqual(launcher.columns(900), 2)
         self.assertEqual(launcher.columns(1240), 3)
         self.assertEqual(launcher.columns(2000), 4)
-        self.assertEqual(launcher.columns(300), 2, "never fewer than two tiles")
+        self.assertEqual(launcher.columns(300), 1, "a width too narrow for a tile still gets one")
 
     def test_ink_follows_accent_brightness(self):
         self.assertEqual(launcher.ink_for("#f2b705"), "#0b0c10")
@@ -101,8 +102,7 @@ class LookTest(unittest.TestCase):
 
 
 DISPLAY = None
-if hasattr(launcher, "Gtk"):
-    DISPLAY = launcher.Gtk.init_check()[0]
+DISPLAY = launcher.Gtk.init_check()[0]
 
 
 @unittest.skipUnless(DISPLAY, "needs a display")
@@ -177,6 +177,121 @@ class TileTest(unittest.TestCase):
         cover = launcher.Cover(g)
         cover.on_draw(cairo.Context(surface))
         self.assertFalse(cover.on_draw(cairo.Context(surface)))
+
+
+def in_app(check, settle_ms=700):
+    """Run the launcher's real window, hand it to `check` once it has settled, and report back."""
+    app = launcher.Launcher()
+    result = {}
+
+    def look():
+        try:
+            result["value"] = check(app)
+        except Exception as e:  # surfaced after the loop; an error escaping a callback would hang it
+            result["error"] = e
+        app.quit()
+
+    app.connect("activate", lambda _a: launcher.GLib.timeout_add(settle_ms, look))
+    app.run([])
+    if "error" in result:
+        raise result["error"]
+    return result.get("value")
+
+
+def pump():
+    while launcher.Gtk.events_pending():
+        launcher.Gtk.main_iteration()
+
+
+def settle(width, timeout=5):
+    """Resize the window and wait until the layout has really followed: the window manager's
+    resize, then the shelf's deferred reflow. GTK reports the requested size long before either."""
+    app = launcher.Gtk.Application.get_default()
+    app.win.resize(width, 900)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        pump()
+        if app.win.get_size()[0] == width and app.width_now == width and not app.reflow_pending:
+            break
+        time.sleep(0.02)
+    for _ in range(5):  # let the reflow's own resize land too
+        pump()
+        time.sleep(0.03)
+    return app.win.get_size()[0]
+
+
+@unittest.skipUnless(DISPLAY, "needs a display")
+class WindowTest(unittest.TestCase):
+    """The real window, checked on screen. It is one test: a second launcher instance in the same
+    process ignores resize requests, so all the `check_` methods share one session, and each is
+    reported by name."""
+
+    def test_window(self):
+        failures = []
+
+        def check(app):
+            for name in sorted(dir(self)):
+                if name.startswith("check_"):
+                    try:
+                        getattr(self, name)(app)
+                    except AssertionError as e:
+                        failures.append(f"{name[6:]}: {e}")
+        in_app(check)
+        self.assertEqual(failures, [], "\n".join(failures))
+
+    def check_games_and_variants_live_in_their_own_sections(self, app):
+        self.assertEqual(set(app.sections), {"game", "variant"})
+        self.assertEqual(sorted(c.game.kind for c in app.sections["game"].cards), ["game"] * 7)
+        self.assertEqual(sorted(c.game.kind for c in app.sections["variant"].cards), ["variant"] * 3)
+
+    def check_variants_section_follows_the_switch(self, app):
+        block = app.variants_block
+        self.assertTrue(block.get_visible())
+        app.variants.set_active(False)
+        pump()
+        self.assertFalse(block.get_visible())
+        app.variants.set_active(True)
+        pump()
+        self.assertTrue(block.get_visible())
+
+    def check_window_never_goes_below_two_tiles(self, app):
+        settle(100)
+        expected = 2 * launcher.TILE_W + 4 * launcher.PAD + 2 * launcher.GRID_MARGIN
+        self.assertEqual(expected, 828)
+        self.assertGreaterEqual(app.content.get_allocated_width(), expected,
+                                "the window's content went below the two-tile floor")
+
+    def check_rows_follow_the_window_width_and_tiles_stay_the_same_size_and_centred(self, app):
+        for width, per_row in ((1240, 3), (900, 2), (1900, 4)):
+            settle(width)
+            for shelf in app.sections.values():
+                self.assertEqual(sum(row == 0 for _c, _col, row in shelf.places),
+                                 min(per_row, len(shelf.cards)),
+                                 (width, "tiles in the first row", app.width_now))
+                for card in shelf.cards:
+                    alloc = card.tile.get_allocation()
+                    self.assertEqual((alloc.width, alloc.height), (384, 420),
+                                     (width, card.game.slug, "a tile changed size"))
+            shelf = app.sections["game"]
+            first, last = shelf.cards[0], shelf.cards[per_row - 1]
+            left = first.translate_coordinates(shelf, 0, 0)[0]
+            right = shelf.get_allocated_width() - last.translate_coordinates(shelf, 0, 0)[0] \
+                - last.get_allocated_width()
+            self.assertLessEqual(abs(right - left), 2, (width, "leftover space is not split evenly"))
+
+    def check_every_tile_is_inside_its_shelf(self, app):
+        # A tile placed outside its shelf would be cut off or push the window wider.
+        for width in (1240, 900, 1900, 2200):
+            settle(width)
+            for shelf in app.sections.values():
+                wd, ht = shelf.get_allocated_width(), shelf.get_allocated_height()
+                for card in shelf.cards:
+                    x, y = card.translate_coordinates(shelf, 0, 0)
+                    self.assertTrue(0 <= x and x + card.get_allocated_width() <= wd,
+                                    (width, card.game.slug, x, wd))
+                    self.assertTrue(0 <= y and y + card.get_allocated_height() <= ht,
+                                    (width, card.game.slug, y, ht))
+
 
 
 class LaunchTest(unittest.TestCase):
