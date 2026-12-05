@@ -8,11 +8,17 @@ A small desktop window that lists the games in this folder and starts them. For 
 python3 launcher/launcher.py
 ```
 
-or `launcher/cobanana-launcher` from anywhere. To put it in your application menu:
+or `launcher/cobanana-launcher` from anywhere. `launcher/Makefile` has the rest:
 
 ```
-cp launcher/cobanana-launcher.desktop ~/.local/share/applications/
+make -C launcher run       # start it
+make -C launcher test      # run the tests
+make -C launcher shot      # start it, save a screenshot to /tmp/opencode/launcher-shots/after.png, close it
+make -C launcher install   # put it in the application menu
+make -C launcher clean     # remove launcher/logs/
 ```
+
+`shot` takes `SHOT=<file> SHOT_W=<width> SHOT_H=<height>`.
 
 ## What it does
 
