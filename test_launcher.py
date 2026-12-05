@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import cairo
 import launcher
 
 
@@ -97,6 +98,85 @@ class LookTest(unittest.TestCase):
     def test_rgba_and_rgb(self):
         self.assertEqual(launcher.rgba("#ff7a1a", 0.5), "rgba(255,122,26,0.5)")
         self.assertEqual(launcher.accent_rgb("#000000"), (0, 0, 0))
+
+
+DISPLAY = None
+if hasattr(launcher, "Gtk"):
+    DISPLAY = launcher.Gtk.init_check()[0]
+
+
+@unittest.skipUnless(DISPLAY, "needs a display")
+class TileTest(unittest.TestCase):
+    class App:
+        # The launcher's real stylesheet: sizes of buttons and labels depend on it.
+        css = launcher.Gtk.CssProvider()
+        css.load_from_data((launcher.BASE_CSS + "".join(
+            launcher.game_css(g) for g in launcher.load_config())).encode())
+        # On the screen, as the launcher does: a provider on one widget does not reach its children.
+        launcher.Gtk.StyleContext.add_provider_for_screen(
+            launcher.Gdk.Screen.get_default(), css, launcher.Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def card(self, game):
+        return launcher.Card(game, self.App())
+
+    def test_tile_has_fixed_size(self):
+        for g in launcher.load_config():
+            self.assertEqual(self.card(g).tile.get_size_request(), (384, 420), g.slug)
+
+    def test_tile_keeps_its_size_once_laid_out(self):
+        # What the user sees: the allocated size, not the request. Wide buttons must not stretch a tile.
+        games = launcher.load_config()
+        win = launcher.Gtk.Window()
+        flow = launcher.Gtk.FlowBox(min_children_per_line=2, max_children_per_line=2)
+        cards = [self.card(g) for g in games]
+        for c in cards:
+            c.set_repo_info("main", True)  # the longest state line
+            flow.add(c)
+        win.add(flow)
+        win.show_all()
+        while launcher.Gtk.events_pending():
+            launcher.Gtk.main_iteration()
+        for c in cards:
+            alloc = c.tile.get_allocation()
+            self.assertEqual((alloc.width, alloc.height), (384, 420), c.game.slug)
+
+    def test_nothing_in_a_tile_is_clipped_away(self):
+        # The frame clips whatever is too big, so a sound tile size proves nothing on its own:
+        # measured on a shown window, with the real text, the content has to fit.
+        games = launcher.load_config()
+        win = launcher.Gtk.Window()
+        flow = launcher.Gtk.FlowBox(min_children_per_line=2, max_children_per_line=2)
+        cards = [self.card(g) for g in games]
+        for c in cards:
+            c.set_repo_info("main", True)
+            flow.add(c)
+        win.add(flow)
+        win.show_all()
+        while launcher.Gtk.events_pending():
+            launcher.Gtk.main_iteration()
+        for c in cards:
+            self.assertLessEqual(c.controls.get_preferred_width().minimum_width, launcher.TEXT_W, c.game.slug)
+            self.assertLessEqual(c.state.get_preferred_width().minimum_width, launcher.TEXT_W, c.game.slug)
+            self.assertLessEqual(c.inner.get_preferred_height().minimum_height, launcher.TILE_H, c.game.slug)
+            self.assertEqual((c.inner.get_allocated_width(), c.inner.get_allocated_height()),
+                             (launcher.TILE_W, launcher.TILE_H), c.game.slug)
+
+
+    def test_play_button_uses_the_accent_not_the_system_colour(self):
+        g = next(g for g in launcher.load_config() if g.slug == "grid")
+        ctx = self.card(g).play.get_style_context()
+        self.assertTrue(ctx.has_class("play"))
+        self.assertFalse(ctx.has_class("suggested-action"))
+        css = launcher.game_css(g)
+        self.assertIn(f"linear-gradient({launcher.shade(g.accent, 0.18)}, {g.accent})", css)
+        self.assertIn(f"color: {launcher.ink_for(g.accent)}", css)
+
+    def test_cover_survives_a_missing_image(self):
+        g = launcher.Game("a", "game", "nope", "A", "t", "#000000", "n", ["make", "run"], None, [])
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 384, 216)
+        cover = launcher.Cover(g)
+        cover.on_draw(cairo.Context(surface))
+        self.assertFalse(cover.on_draw(cairo.Context(surface)))
 
 
 class LaunchTest(unittest.TestCase):
