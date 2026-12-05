@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""COBANANA launcher: lists the games in this folder and starts them with `make run`.
+
+For this machine only. It runs whatever is checked out in each game folder and
+never touches a game repo; its only output is launcher/logs/<slug>.log.
+"""
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import cairo
+import gi
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+CONFIG = HERE / "games.json"
+LOGS = HERE / "logs"
+STOP_GRACE_S = 5
+COVER_W, COVER_H = 360, 168
+CARD_RADIUS = 12
+BASE_CSS = """
+window { background-color: #12141a; }
+.titlebar { background-color: #0c0d12; border-color: #23262f; }
+.titlebar .title { color: #f2f4f8; font-weight: 700; letter-spacing: 1px; }
+.titlebar .subtitle { color: #8b91a3; }
+.card { background-color: #1a1d25; border: 1px solid #262a35; border-radius: %dpx; }
+.card.hover { background-color: #20242f; border-color: #3d4357; }
+.title { color: #f2f4f8; font-size: 125%%; font-weight: 700; }
+.variant .title { font-size: 108%%; }
+.dim { color: #9aa0b3; font-size: 92%%; }
+.state { color: #c3c8d6; font-size: 92%%; }
+.switchrow { color: #c3c8d6; }
+button.play { padding: 7px 18px; font-size: 105%%; font-weight: 700; }
+button.icon { padding: 6px 9px; }
+""" % CARD_RADIUS
+
+
+@dataclass(frozen=True)
+class Game:
+    slug: str
+    kind: str
+    repo: str
+    title: str
+    teaches: str
+    accent: str
+    note: str
+    run: list = None
+    fresh: list = None
+    cover: list = None
+
+    @property
+    def path(self):
+        return ROOT / self.repo
+
+
+def run(cmd, cwd=None, timeout=10):
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+
+
+def load_config(path=CONFIG):
+    data = json.loads(Path(path).read_text())
+    games = []
+    for entry in data["games"]:
+        games.append(Game(**{**entry, "run": entry.get("run", ["make", "run"])}))
+    return games
+
+
+def cover_path(game):
+    """The first cover image of the game's candidates that exists, or None."""
+    for rel in game.cover or []:
+        path = Path(rel) if Path(rel).is_absolute() else game.path / rel
+        if path.is_file():
+            return path
+    return None
+
+
+def repo_exists(repo, cmd=("make", "run")):
+    """True when the start command has something to run: a Makefile for make, else the script itself."""
+    if cmd[0] == "make":
+        return (Path(repo) / "Makefile").is_file()
+    return (Path(repo) / cmd[-1]).is_file()
+
+
+def gitify(repo, branch=None):
+    """Make an empty git repo at `repo` (test helper; `git init` has no -C option)."""
+    run(["git", "init", "-q"] + (["-b", branch] if branch else []), cwd=repo)
+
+
+def git_info(repo):
+    """Return (branch, has uncommitted changes). ("", False) when not a git repo."""
+    repo = Path(repo)
+    head = run(["git", "-C", str(repo), "symbolic-ref", "--short", "-q", "HEAD"])
+    if not head.returncode:
+        branch = head.stdout.strip()
+    else:
+        commit = run(["git", "-C", str(repo), "rev-parse", "--short", "HEAD"])
+        if commit.returncode:  # not a git repo
+            return "", False
+        branch = f"detached at {commit.stdout.strip()}"
+    status = run(["git", "-C", str(repo), "status", "--porcelain"]).stdout
+    return branch, bool(status.strip())
+
+
+def launch(repo, log_path, cmd):
+    LOGS.mkdir(exist_ok=True)
+    log = open(log_path, "w")
+    try:
+        # Own session, so stopping ends make and everything under it.
+        return subprocess.Popen(cmd, cwd=str(repo), stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+    finally:
+        log.close()  # the child keeps its own copy of the descriptor
+
+
+def sidecar_pids(repo):
+    """Processes running a script from this game's godot/sidecar folder (Godot launches the Node bridge itself).
+
+    The match is anchored to an interpreter command so an editor or `tail` that merely names a file
+    in that folder is never taken for a sidecar."""
+    marker = str(Path(repo).resolve() / "godot" / "sidecar") + "/"
+    pattern = rf"^(\S*/)?(node|python[0-9.]*) {re.escape(marker)}"
+    out = run(["pgrep", "-f", pattern]).stdout
+    protect = {os.getpid(), os.getppid()}  # never signal ourselves or the terminal that started us
+    return [int(p) for p in out.split() if int(p) not in protect]
+
+
+def wait_for_pids(repo, timeout=5):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if sidecar_pids(repo):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _end(pids, sig):
+    for pid in pids:
+        try:
+            os.kill(pid, sig)
+        except ProcessLookupError:
+            pass
+
+
+def _parent(pid):
+    out = run(["ps", "-o", "ppid=", "-p", str(pid)]).stdout.strip()
+    return int(out) if out else -1
+
+
+def owned_sidecars(proc, repo):
+    """Sidecars of this game that Godot started, identified before the group is ended.
+
+    Only processes whose parent is in our own process group count, so a sidecar that
+    another session started for the same game is never touched."""
+    if not repo:
+        return []
+    members = {int(p) for p in run(["pgrep", "-g", str(proc.pid)]).stdout.split()} | {proc.pid}
+    return [p for p in sidecar_pids(repo) if _parent(p) in members]
+
+
+def stop(proc, repo=None):
+    """End the game: its process group first, then any sidecar that outlived it."""
+    orphans = owned_sidecars(proc, repo)
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        else:
+            try:
+                proc.wait(timeout=STOP_GRACE_S)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+    if orphans:
+        time.sleep(0.5)  # give the ones that die with Godot time to die
+        _end([p for p in orphans if Path(f"/proc/{p}").exists()], signal.SIGTERM)
+        time.sleep(1)
+        _end(orphans, signal.SIGKILL)
+
+
+def wait_for_log(log_path, text, timeout=5):
+    """Block until `text` shows up in the log (empty text: until make has started)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            content = Path(log_path).read_text()
+        except OSError:
+            content = ""
+        if text in content:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class Cover(Gtk.DrawingArea):
+    """The card's picture: the game's own art, centre-cropped to the card, rounded at the top."""
+
+    def __init__(self, game):
+        super().__init__()
+        self.set_size_request(COVER_W, COVER_H)
+        self.accent = game.accent
+        self.pixbuf = None
+        path = cover_path(game)
+        if path:
+            try:
+                self.pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(path))
+            except GLib.Error:
+                self.pixbuf = None
+        self.connect("draw", self.on_draw)
+
+    def on_draw(self, _widget, cr):
+        wd, ht = self.get_allocated_width(), self.get_allocated_height()
+        r = CARD_RADIUS
+        cr.move_to(0, r)
+        cr.arc(r, r, r, 3.14159, 4.71239)
+        cr.line_to(wd - r, 0)
+        cr.arc(wd - r, r, r, 4.71239, 6.28319)
+        cr.line_to(wd, ht)
+        cr.line_to(0, ht)
+        cr.close_path()
+        cr.clip()
+        if self.pixbuf:
+            pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
+            scale = max(wd / pw, ht / ph)
+            cr.translate((wd - pw * scale) / 2, (ht - ph * scale) / 2)
+            cr.scale(scale, scale)
+            Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
+            cr.paint()
+        else:  # no art yet: the game's own colour, fading into the dark
+            accent = [int(self.accent[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            grad = cairo.LinearGradient(0, 0, wd, ht)
+            grad.add_color_stop_rgb(0, *accent)
+            grad.add_color_stop_rgb(1, 0.07, 0.08, 0.10)
+            cr.set_source(grad)
+            cr.paint()
+            cr.set_source_rgba(1, 1, 1, 0.12)
+            for i in range(1, 7):
+                cr.arc(wd * 0.8, ht * 0.2, i * 26, 0, 6.28319)
+                cr.stroke()
+        return False
+
+
+def button(label, icon, tooltip, css="", flat=True):
+    b = Gtk.Button(label=label, always_show_image=True, image_position=Gtk.PositionType.LEFT,
+                   relief=Gtk.ReliefStyle.NONE if flat else Gtk.ReliefStyle.NORMAL,
+                   tooltip_text=tooltip)
+    b.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON))
+    if css:
+        b.get_style_context().add_class(css)
+    return b
+
+
+class Card(Gtk.EventBox):
+    """One game: cover, name, live branch and state, and the buttons."""
+
+    def __init__(self, game, app):
+        super().__init__()
+        self.game = game
+        self.app = app
+        self.proc = None
+        self.watch = None
+        self.base = ""
+        style = self.get_style_context()
+        style.add_class("card")
+        if game.kind == "variant":
+            style.add_class("variant")
+        style.add_provider(app.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.set_name(f"card-{game.slug}")
+        self.set_halign(Gtk.Align.FILL)
+        self.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.connect("enter-notify-event", lambda *_: style.add_class("hover"))
+        self.connect("leave-notify-event", lambda *_: style.remove_class("hover"))
+
+        strip = Gtk.Box()
+        strip.set_size_request(-1, 3)
+        strip.get_style_context().add_provider(app.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        strip.set_name(f"accent-{game.slug}")
+
+        self.state = Gtk.Label(halign=Gtk.Align.START, xalign=0)
+        self.state.set_name(f"state-{game.slug}")
+        self.state.get_style_context().add_provider(app.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        name = Gtk.Label(label=game.title, halign=Gtk.Align.START, xalign=0)
+        name.get_style_context().add_class("title")
+        teaches = Gtk.Label(label=game.teaches, halign=Gtk.Align.START, xalign=0, wrap=True,
+                            max_width_chars=44)
+        teaches.get_style_context().add_class("dim")
+        self.state.get_style_context().add_class("state")
+        self.note = Gtk.Label(label=game.note, halign=Gtk.Align.START, xalign=0, wrap=True,
+                              max_width_chars=44)
+        self.note.get_style_context().add_class("dim")
+
+        self.fresh = Gtk.CheckButton(label="Fresh save", tooltip_text=(
+            "Start with an empty, separate save. Your own save is not touched."))
+        self.fresh.set_no_show_all(True)
+        self.fresh.set_visible(game.fresh is not None)
+        self.play = button("Play", "media-playback-start", "Start the game", css="play", flat=False)
+        self.play.get_style_context().add_class("suggested-action")
+        self.play.set_hexpand(True)
+        self.play.connect("clicked", lambda _b: app.start(game))
+        self.stop_btn = button("", "media-playback-stop", "Stop the game", css="icon")
+        self.stop_btn.set_sensitive(False)
+        self.stop_btn.connect("clicked", lambda _b: app.stop(game))
+        log = button("", "view-app-grid-symbolic", "Output of the last start", css="icon")
+        log.connect("clicked", lambda _b: app.open(LOGS / f"{game.slug}.log", game))
+        folder = button("", "folder-open", "Open the game's folder", css="icon")
+        folder.connect("clicked", lambda _b: app.open(game.path, game))
+
+        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=8)
+        controls.pack_start(self.fresh, False, False, 8)
+        controls.pack_start(self.play, True, True, 0)
+        for b in (self.stop_btn, log, folder):
+            controls.pack_start(b, False, False, 0)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, border_width=12)
+        body.pack_start(name, False, False, 0)
+        body.pack_start(teaches, False, False, 0)
+        body.pack_start(self.state, False, False, 2)
+        body.pack_start(self.note, False, False, 2)
+        body.pack_start(controls, False, False, 0)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        card.pack_start(Cover(game), False, False, 0)
+        card.pack_start(strip, False, False, 0)
+        card.pack_start(body, True, True, 0)
+        self.add(card)
+
+    # -- state -----------------------------------------------------------------
+    def _show_state(self, word):
+        mark = "\u25cf " if word == "Running" else ""
+        self.state.set_text(f"{mark}{word}  \u00b7  {self.base}")
+
+    def set_running(self, running):
+        self._show_state("Running" if running else "Not running")
+        self.play.set_sensitive(not running and repo_exists(self.game.path, self.game.run))
+        self.stop_btn.set_sensitive(running)
+        for cls in ("running",):
+            ctx = self.get_style_context()
+            ctx.add_class(cls) if running else ctx.remove_class(cls)
+
+    def set_repo_info(self, branch, dirty):
+        if not repo_exists(self.game.path, self.game.run):
+            self.base = "folder missing, or nothing to start"
+        elif branch:
+            self.base = branch + ("  \u2022  uncommitted changes" if dirty else "")
+        else:
+            self.base = "not a git repo"
+        self.set_running(False)
+
+    def on_exited(self):
+        self.watch = None
+        self.proc = None
+        self.set_running(False)
+        self._show_state("Stopped")
+
+
+class Launcher(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="in.ixaxaar.cobanana.launcher")
+        self.cards = {}
+
+    def do_activate(self):
+        Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+        games = load_config()
+        self.css = Gtk.CssProvider()
+        per_game = "".join(
+            f"#accent-{g.slug} {{ background-color: {g.accent}; }}"
+            f"#card-{g.slug}.running {{ border-color: {g.accent}; }}"
+            f"#state-{g.slug}.running {{ color: {g.accent}; font-weight: 700; }}"
+            for g in games)
+        self.css.load_from_data((BASE_CSS + per_game).encode())
+
+        win = Gtk.ApplicationWindow(application=self, title="COBANANA", default_width=1240,
+                                    default_height=880)
+        header = Gtk.HeaderBar(title="COBANANA", subtitle="Engineering games on this machine",
+                               show_close_button=True, decoration_layout=":minimize,maximize,close")
+        header.get_style_context().add_provider(self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.variants = Gtk.Switch(active=True, valign=Gtk.Align.CENTER, tooltip_text=(
+            "Show the extra worktree folders (other branches of a game)"))
+        self.variants.connect("state-set", lambda *_: self.grid.invalidate_filter())
+        switch_label = Gtk.Label(label="Worktree variants", margin_right=8)
+        switch_label.get_style_context().add_class("switchrow")
+        header.pack_end(self.variants)
+        header.pack_end(switch_label)
+        win.set_titlebar(header)
+
+        self.grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                                column_spacing=14, row_spacing=14, min_children_per_line=1,
+                                max_children_per_line=3, margin=14, valign=Gtk.Align.START)
+        self.grid.set_filter_func(self._filter)
+        for g in games:
+            card = Card(g, self)
+            self.cards[g.slug] = card
+            self.grid.add(card)
+
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                    vscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
+        scroll.add(self.grid)
+        win.add(scroll)
+        win.show_all()
+        self.grid.invalidate_filter()
+
+        threading.Thread(target=self._load_repo_info, daemon=True).start()
+
+    def _filter(self, child):
+        return child.get_child().game.kind == "game" or self.variants.get_active()
+
+    def _load_repo_info(self):
+        for card in list(self.cards.values()):
+            branch, dirty = git_info(card.game.path)
+            GLib.idle_add(card.set_repo_info, branch, dirty)
+
+    # -- actions ---------------------------------------------------------------
+    def start(self, game):
+        card = self.cards[game.slug]
+        if card.proc is not None:
+            return
+        log = LOGS / f"{game.slug}.log"
+        cmd = game.fresh if card.fresh.get_active() and game.fresh else game.run
+        try:
+            card.proc = launch(game.path, log, cmd)
+        except OSError as e:
+            card.base = f"could not start: {e}"
+            card._show_state("Not running")
+            return
+        card.set_running(True)
+        card.watch = GLib.child_watch_add(card.proc.pid, lambda *_: card.on_exited())
+
+    def stop(self, game):
+        card = self.cards[game.slug]
+        if card.proc is None:
+            return
+        if card.watch is not None:
+            GLib.source_remove(card.watch)
+        proc, card.proc = card.proc, None
+        threading.Thread(target=stop, args=(proc, game.path), daemon=True).start()
+        card.on_exited()
+
+    def open(self, path, game):
+        if not Path(path).exists():
+            self.cards[game.slug].note.set_text("No log yet: the game has not been started.")
+            return
+        Gtk.show_uri_on_window(None, Path(path).resolve().as_uri(), Gdk.CURRENT_TIME)
+
+
+if __name__ == "__main__":
+    sys.exit(Launcher().run(sys.argv))

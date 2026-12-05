@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=COBANANA launcher
+Comment=Start the COBANANA engineering games on this machine
+Exec=python3 /run/media/ixaxaar/src/code/src/ORGS/cobanana/launcher/launcher.py
+Path=/run/media/ixaxaar/src/code/src/ORGS/cobanana/launcher
+Terminal=false
+Categories=Game;

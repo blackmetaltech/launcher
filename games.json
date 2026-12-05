@@ -1,0 +1,161 @@
+{
+  "games": [
+    {
+      "slug": "gigawatt",
+      "kind": "game",
+      "repo": "ai-factory",
+      "title": "GIGAWATT",
+      "teaches": "AI datacenters: real hardware, power, cooling, networks, contracts",
+      "accent": "#ff7a1a",
+      "run": [
+        "sh",
+        "godot/run.sh"
+      ],
+      "note": "Runs from source against your real save. The game the others were modelled on.",
+      "cover": [
+        "site/assets/site-screen.webp",
+        "site/assets/campus-aisle.webp"
+      ]
+    },
+    {
+      "slug": "spikes",
+      "kind": "game",
+      "repo": "spikes",
+      "title": "SPIKE",
+      "teaches": "Neuroscience: wire spiking neurons and run a body",
+      "accent": "#2f6f8f",
+      "run": [
+        "make",
+        "play"
+      ],
+      "fresh": [
+        "make",
+        "play-fresh"
+      ],
+      "note": "Plays the exported build in build/export/linux (built 2026-11-30), not the source.",
+      "cover": [
+        "site/assets/og.jpg"
+      ]
+    },
+    {
+      "slug": "grid",
+      "kind": "game",
+      "repo": "grid",
+      "title": "GRID",
+      "teaches": "Power systems: AC circuits, transformers, load flow, protection",
+      "accent": "#f2b705",
+      "note": "v1.19.0 released. Waiting on owner feedback and a phone pass.",
+      "fresh": [
+        "make",
+        "run",
+        "SAVE=fresh"
+      ],
+      "cover": [
+        "site/assets/shots/hero-island.jpg",
+        "site/assets/og.jpg"
+      ]
+    },
+    {
+      "slug": "loadpath",
+      "kind": "game",
+      "repo": "loadpath",
+      "title": "LOADPATH",
+      "teaches": "Structures: statics, trusses, stress, beams, buckling",
+      "accent": "#d94f30",
+      "note": "Chapters 1-3 private. Owner has not played chapter 1.",
+      "cover": [
+        "docs/readme/ch3-stone-arch.png",
+        "docs/readme/title.png"
+      ]
+    },
+    {
+      "slug": "equilibrium",
+      "kind": "game",
+      "repo": "equilibrium",
+      "title": "EQUILIBRIUM",
+      "teaches": "Chemical engineering: stoichiometry, equilibrium, kinetics",
+      "accent": "#4fa3d1",
+      "note": "master branch. Newest work is the v0.14 worktree below.",
+      "cover": [
+        ".work/shots-f8e/title.png",
+        "eq-v014/site/assets/shots/title.jpg"
+      ]
+    },
+    {
+      "slug": "circuits",
+      "kind": "game",
+      "repo": "circuits",
+      "title": "CIRCUITS",
+      "teaches": "Electronics: RC/RL, semiconductors, op-amps, filters",
+      "accent": "#5cb85c",
+      "note": "0.7 unreleased. Ready for the owner to play.",
+      "fresh": [
+        "make",
+        "run",
+        "SAVE=fresh"
+      ],
+      "cover": [
+        "site/assets/og.jpg"
+      ]
+    },
+    {
+      "slug": "lenscraft",
+      "kind": "game",
+      "repo": "lenscraft",
+      "title": "LENSCRAFT",
+      "teaches": "Optics: mirrors, lenses, instruments, interference",
+      "accent": "#b07fd6",
+      "note": "Early. Engine tested, front-end still a placeholder.",
+      "cover": [
+        "godot/splash.png"
+      ]
+    },
+    {
+      "slug": "eq-v014",
+      "kind": "variant",
+      "repo": "eq-v014",
+      "title": "EQUILIBRIUM (v0.14 worktree)",
+      "teaches": "The newest EQUILIBRIUM line, 172 commits ahead of master",
+      "accent": "#4fa3d1",
+      "note": "Handed over 11-29. Owner has not played it yet.",
+      "fresh": [
+        "make",
+        "run",
+        "SAVE=fresh"
+      ],
+      "cover": [
+        "site/assets/shots/lab-bench.jpg",
+        "site/assets/shots/title.jpg"
+      ]
+    },
+    {
+      "slug": "circuits-wires",
+      "kind": "variant",
+      "repo": "circuits-wires",
+      "title": "CIRCUITS (wires worktree)",
+      "teaches": "Wires rest-curve branch, already merged into layer-0.7",
+      "accent": "#5cb85c",
+      "note": "Behind circuits; kept for reference.",
+      "fresh": [
+        "make",
+        "run",
+        "SAVE=fresh"
+      ],
+      "cover": [
+        "site/assets/og.jpg"
+      ]
+    },
+    {
+      "slug": "loadpath-look2",
+      "kind": "variant",
+      "repo": "loadpath-look2",
+      "title": "LOADPATH (3D look worktree)",
+      "teaches": "One 3D-look job (2.2) on branch look2",
+      "accent": "#d94f30",
+      "note": "Stopped, waiting for the owner to judge the 3D slice.",
+      "cover": [
+        "docs/look2/wide.png"
+      ]
+    }
+  ]
+}
