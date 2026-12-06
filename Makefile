@@ -1,4 +1,4 @@
-# COBANANA launcher: run, test, shot, install, clean. Works from any folder (`make -C launcher run`).
+# BLACKMETAL launcher: run, test, shot, install, clean. Works from any folder (`make -C launcher run`).
 DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 SHOTS ?= /tmp/opencode/launcher-shots
 SHOT ?= $(SHOTS)/after.png
@@ -11,7 +11,7 @@ help:
 	@echo "make run      start the launcher"
 	@echo "make test     run the tests"
 	@echo "make shot     start it, save a screenshot to $(SHOT), close it  (SHOT=..., SHOT_W=..., SHOT_H=...)"
-	@echo "make install  put cobanana-launcher.desktop in the application menu"
+	@echo "make install  put blackmetal-launcher.desktop in the application menu"
 	@echo "make clean    remove the launcher logs (logs/)"
 
 run:
@@ -26,7 +26,7 @@ shot:
 	@(cd "$(DIR)" && exec python3 launcher.py > /dev/null 2>&1) & pid=$$!; \
 	trap 'kill $$pid 2>/dev/null' EXIT; \
 	wid=""; for i in $$(seq 1 50); do \
-	  wid=$$(xdotool search --name '^COBANANA' 2>/dev/null | tail -1); \
+	  wid=$$(xdotool search --name '^BLACKMETAL' 2>/dev/null | tail -1); \
 	  [ -n "$$wid" ] && break; sleep 0.2; done; \
 	[ -n "$$wid" ] || { echo "shot: the launcher window never appeared" >&2; exit 1; }; \
 	xdotool windowsize $$wid $(SHOT_W) $(SHOT_H); sleep 2; \
@@ -36,7 +36,7 @@ shot:
 
 install:
 	mkdir -p ~/.local/share/applications
-	cp "$(DIR)cobanana-launcher.desktop" ~/.local/share/applications/
+	cp "$(DIR)blackmetal-launcher.desktop" ~/.local/share/applications/
 
 clean:
 	rm -rf "$(DIR)logs"

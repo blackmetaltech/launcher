@@ -27,6 +27,20 @@ class ConfigTest(unittest.TestCase):
             launcher.load_config(p)
 
 
+class NameTest(unittest.TestCase):
+    def test_the_launcher_is_named_blackmetal(self):
+        # The window, the menu entry and the docs all carry one name, and it is not the old one.
+        self.assertEqual(launcher.NAME, "BLACKMETAL")
+        here = Path(launcher.__file__).parent
+        shipped = ("launcher.py", "README.md", "Makefile", "blackmetal-launcher",
+                   "blackmetal-launcher.desktop")
+        self.assertFalse((here / "cobanana-launcher").exists())
+        for name in shipped:
+            text = (here / name).read_text()
+            self.assertNotIn("COBANANA", text, name)
+            self.assertNotIn("cobanana-launcher", text, name)
+
+
 class RepoTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())

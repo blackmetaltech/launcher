@@ -1,4 +1,4 @@
-# COBANANA launcher
+# BLACKMETAL launcher
 
 A small desktop window that lists the games in this folder and starts them. For this machine only.
 
@@ -8,13 +8,13 @@ A small desktop window that lists the games in this folder and starts them. For 
 python3 launcher/launcher.py
 ```
 
-or `launcher/cobanana-launcher` from anywhere. `launcher/Makefile` has the rest:
+or `launcher/blackmetal-launcher` from anywhere. `launcher/Makefile` has the rest:
 
 ```
 make -C launcher run       # start it
 make -C launcher test      # run the tests
 make -C launcher shot      # start it, save a screenshot to /tmp/opencode/launcher-shots/after.png, close it
-make -C launcher install   # put it in the application menu
+make -C launcher install   # put blackmetal-launcher.desktop in the application menu
 make -C launcher clean     # remove launcher/logs/
 ```
 

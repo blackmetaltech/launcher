@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""COBANANA launcher: lists the games in this folder and starts them with `make run`.
+"""BLACKMETAL launcher: lists the games in this folder and starts them with `make run`.
 
 For this machine only. It runs whatever is checked out in each game folder and
 never touches a game repo; its only output is launcher/logs/<slug>.log.
@@ -28,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 CONFIG = HERE / "games.json"
 LOGS = HERE / "logs"
+NAME = "BLACKMETAL"  # the window, the menu entry and the docs all carry this name
 STOP_GRACE_S = 5
 # Tiles keep this size at every window size; the grid changes its number of columns instead.
 TILE_W, TILE_H = 384, 420
@@ -525,7 +526,7 @@ class Card(Gtk.Box):
 
 class Launcher(Gtk.Application):
     def __init__(self):
-        super().__init__(application_id="in.ixaxaar.cobanana.launcher")
+        super().__init__(application_id="in.ixaxaar.blackmetal.launcher")
         self.cards = {}
 
     def do_activate(self):
@@ -537,14 +538,14 @@ class Launcher(Gtk.Application):
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css,
                                                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-        self.win = win = Gtk.ApplicationWindow(application=self, title="COBANANA", default_width=1240,
+        self.win = win = Gtk.ApplicationWindow(application=self, title=NAME, default_width=1240,
                                                 default_height=880)
         # Never narrower than two tiles side by side; tiles keep their size, so this is a hard floor.
         self.min_width = 2 * TILE_W + 4 * PAD + 2 * GRID_MARGIN
         win.set_app_paintable(True)  # the window's background is painted in on_draw_bg
         win.connect("draw", self.on_draw_bg)
 
-        header = Gtk.HeaderBar(title="COBANANA", subtitle="Engineering games on this machine",
+        header = Gtk.HeaderBar(title=NAME, subtitle="Engineering games on this machine",
                                show_close_button=True, decoration_layout=":minimize,maximize,close")
         header.get_style_context().add_provider(self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.variants = Gtk.Switch(active=True, valign=Gtk.Align.CENTER, tooltip_text=(
