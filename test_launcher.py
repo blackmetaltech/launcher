@@ -371,11 +371,14 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(app.crest_path, str(launcher.LOGO))
         self.assertEqual(app.crest.get_pixbuf().get_width(), 220)
 
-    def check_section_headings_carry_the_site_s_rule(self, app):
-        for shelf, text in ((app.sections["game"], "GAMES"), (app.sections["variant"], "WORKTREE VARIANTS")):
-            heading = shelf.get_parent().get_children()[0]
-            self.assertEqual(heading.get_text(), text)
-            self.assertTrue(heading.get_style_context().has_class("section"))
+    def check_the_games_start_at_the_top_and_only_the_variants_shelf_has_a_heading(self, app):
+        # No "GAMES" heading and no rule above the games (owner's request). The second shelf keeps
+        # its heading: it is what tells it apart from the games.
+        games = app.sections["game"]
+        self.assertIs(games.get_parent().get_children()[0], games)
+        heading = app.sections["variant"].get_parent().get_children()[0]
+        self.assertEqual(heading.get_text(), "WORKTREE VARIANTS")
+        self.assertTrue(heading.get_style_context().has_class("section"))
         self.assertIn("border-bottom: 1px solid #222222", rule(launcher.BASE_CSS, ".section"))
 
     def check_games_and_variants_live_in_their_own_sections(self, app):

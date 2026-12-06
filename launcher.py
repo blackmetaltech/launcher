@@ -604,7 +604,6 @@ class Launcher(Gtk.Application):
         self.variants_block.pack_start(section_label("Worktree variants"), False, False, 0)
         self.variants_block.pack_start(self.sections["variant"], False, False, 0)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=GRID_MARGIN)
-        content.pack_start(section_label("Games"), False, False, 0)
         content.pack_start(self.sections["game"], False, False, 0)
         content.pack_start(self.variants_block, False, False, 12)
 

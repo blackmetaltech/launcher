@@ -39,7 +39,8 @@ make -C launcher clean     # remove launcher/logs/
 - **Folder** opens the game's folder.
 - Every game runs against your real save. (There is no "fresh save" option any more; GRID and
   CIRCUITS can still be started by hand with `make run SAVE=fresh`, SPIKE with `make play-fresh`.)
-- **Worktree variants** (switch, top right) hides or shows the second shelf, "Worktree variants": the
+- The games start at the top of the window with no heading. **Worktree variants** (switch, top
+  right) hides or shows the second shelf, under a "Worktree variants" heading: the
   extra worktree folders (EQUILIBRIUM v0.14, the CIRCUITS wires branch, the LOADPATH 3D look
   branch), in the same tile size as the games.
 
