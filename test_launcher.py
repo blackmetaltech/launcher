@@ -171,12 +171,46 @@ class TileTest(unittest.TestCase):
         self.assertIn(f"linear-gradient({launcher.shade(g.accent, 0.18)}, {g.accent})", css)
         self.assertIn(f"color: {launcher.ink_for(g.accent)}", css)
 
-    def test_cover_survives_a_missing_image(self):
-        g = launcher.Game("a", "game", "nope", "A", "t", "#000000", "n", ["make", "run"], None, [])
+    def painted(self, game):
+        """The cover drawn at the full cover size, as a function (x, y) -> (r, g, b, a)."""
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 384, 216)
-        cover = launcher.Cover(g)
+        cover = launcher.Cover(game)
+        cover.get_allocated_width = lambda: 384  # an unrealised widget reports 1 x 1
+        cover.get_allocated_height = lambda: 216
         cover.on_draw(cairo.Context(surface))
-        self.assertFalse(cover.on_draw(cairo.Context(surface)))
+        surface.flush()
+        data = surface.get_data()
+
+        def px(x, y):
+            i = 4 * (y * 384 + x)
+            return tuple(data[i:i + 4])
+        return px, cover
+
+    def assert_placeholder_at_full_width(self, game):
+        # The game's own colour at the top-left, fading into the tile colour along the whole width.
+        px, cover = self.painted(game)
+        self.assertIsNone(cover.pixbuf)
+
+        def close(actual, expected):  # BGRA from the surface, RGB expected
+            self.assertLessEqual(max(abs(a - e) for a, e in zip(actual[:3][::-1], expected)), 8, (x, actual))
+
+        # Just inside the rounded top corners: the accent fading towards the dark, all the way
+        # across (a linear gradient from the top-left to the bottom-right corner).
+        for x, expected in ((20, (244, 117, 26)), (364, (83, 48, 26))):
+            close(px(x, 6), expected)
+        for x in (2, 190, 381):  # the bottom is the tile colour across the whole width
+            close(px(x, 214), (22, 24, 31))
+
+    def test_cover_with_no_art_draws_the_placeholder_at_full_width(self):
+        game = launcher.Game("a", "game", "nope", "A", "t", "#ff7a1a", "n", ["make", "run"], None, [])
+        self.assert_placeholder_at_full_width(game)
+
+    def test_cover_with_an_unreadable_file_draws_the_placeholder(self):
+        bad = Path(tempfile.mkdtemp()) / "cover.png"
+        bad.write_bytes(b"not an image")
+        game = launcher.Game("a", "game", "nope", "A", "t", "#ff7a1a", "n", ["make", "run"], None,
+                             [str(bad)])
+        self.assert_placeholder_at_full_width(game)
 
     def descendants(self, widget):
         if not hasattr(widget, "get_children"):  # a leaf such as the cover
