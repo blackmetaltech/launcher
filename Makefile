@@ -20,13 +20,16 @@ run:
 test:
 	cd "$(DIR)" && python3 -m unittest test_launcher
 
-# Starts the launcher by PID and stops it by the same PID: never pkill, which also matches this recipe.
+# Its own instance id, so it never hands over to a launcher that is already open; found by PID
+# and stopped by the same PID: never pkill, which also matches this recipe.
 shot:
 	@mkdir -p "$(SHOTS)"
-	@(cd "$(DIR)" && exec python3 launcher.py > /dev/null 2>&1) & pid=$$!; \
+	@(cd "$(DIR)" && BLACKMETAL_APP_ID=in.ixaxaar.blackmetal.launcher.shot \
+	  exec python3 launcher.py > /dev/null 2>&1) & pid=$$!; \
 	trap 'kill $$pid 2>/dev/null' EXIT; \
 	wid=""; for i in $$(seq 1 50); do \
-	  wid=$$(xdotool search --name '^BLACKMETAL' 2>/dev/null | tail -1); \
+	  wid=$$(for w in $$(xdotool search --pid $$pid 2>/dev/null); do \
+	    case $$(xdotool getwindowname $$w 2>/dev/null) in BLACKMETAL*) echo $$w;; esac; done | tail -1); \
 	  [ -n "$$wid" ] && break; sleep 0.2; done; \
 	[ -n "$$wid" ] || { echo "shot: the launcher window never appeared" >&2; exit 1; }; \
 	xdotool windowsize $$wid $(SHOT_W) $(SHOT_H); sleep 2; \

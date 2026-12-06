@@ -22,14 +22,16 @@ make -C launcher clean     # remove launcher/logs/
 
 ## What it does
 
-- A dark window like a console game library. One tile per game, always 384 x 420 px whatever the
-  window size: the game's own art across the top with the title on it, what it teaches, the git
-  branch checked out, whether there are uncommitted changes, and a short note on where the game
-  stands. The window adds or removes tiles per row to fit and keeps them centred; it never gets
-  narrower than two tiles.
-- Each game's accent colour fills its Play button and glows around the tile: a little all the time,
-  strongly under the pointer, and pulsing while the game runs. The window's background carries a
-  faint pool of each game's colour behind its tile.
+- It looks like blackmetal.tech: black, off-white type, hairline rules, the site's wordmark in the
+  header. The two typefaces of the site (Cormorant Garamond for the game names, Alegreya Sans for
+  the rest) ship in `launcher/fonts` under the SIL Open Font License; the launcher registers them
+  for its own process, nothing is installed on the machine.
+- One tile per game, always 384 x 420 px whatever the window size: the game's name, its own art
+  whole, the git branch checked out, whether there are uncommitted changes, and a short note on
+  where the game stands. The window adds or removes tiles per row to fit and keeps them centred;
+  it never gets narrower than two tiles.
+- A tile is black with a hairline border. Under the pointer the border turns off-white; while the
+  game runs it takes the game's accent colour, which also glows around the tile.
 - **Play** runs `make run` in that game's folder, so it starts whatever is checked out there.
   The first start builds the sidecar if it is missing, which can take a minute.
 - **Stop** ends the game: `make`, the shell, Godot and the sidecar Godot started.
@@ -53,9 +55,10 @@ How each game starts:
 
 ## The list of games
 
-`launcher/games.json`: title, what it teaches, the folder, an accent colour, a note, the command
-for Play, and a list of candidate cover images (relative to the game folder; the first
-one that exists is used). Add a game by adding an entry. The branch is read live from each
+`launcher/games.json`: title, what it teaches (kept from the site's list; the tiles do not show
+it), the folder, an accent colour (only while the game runs), a note, the command for Play, and a
+list of candidate cover images (relative to the game folder; the first one that exists is used).
+Add a game by adding an entry. The branch is read live from each
 folder; the notes are hand-written.
 
 ## Limits
@@ -74,10 +77,13 @@ make -C launcher test      # or: cd launcher && python3 -m unittest test_launche
 
 Covers the config, branch detection, starting, and stopping (including a
 sidecar that escapes the process group, and leaving another session's sidecar alone). The look is
-covered too: tiles per row and readable ink colours; the tile keeps 384 x 420 with its content
-inside it for every game; and the real window (sections, the variants switch, the two-tile floor,
-rows that follow the window width, centring). The window tests open the launcher's window on screen
-for about ten seconds and are skipped without a display.
+covered too: the site's palette and both typefaces loading from `launcher/fonts`; what a tile
+with no art paints; PLAY as the off-white button, names in the serif, no description line; the
+tile keeps 384 x 420 with its content inside it for every game; and the real window (the wordmark,
+the shelf headings, sections, the variants switch, the two-tile floor, rows that follow the window
+width, centring). The window tests open the launcher's window on screen for about ten seconds and
+are skipped without a display. Tests and `make shot` use their own instance id, so they never open
+a window in a launcher you already have running.
 
 `make shot` gives a screenshot of the window (default 1240 x 880; that is the size of the X window,
 which includes an invisible 55 px shadow on each side).

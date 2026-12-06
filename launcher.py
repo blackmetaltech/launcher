@@ -27,23 +27,68 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 CONFIG = HERE / "games.json"
+FONTS = HERE / "fonts"
+LOGO = HERE / "assets" / "logo.png"
 LOGS = HERE / "logs"
 NAME = "BLACKMETAL"  # the window, the menu entry and the docs all carry this name
 STOP_GRACE_S = 5
+# The look of blackmetal.tech (blackmetaltech/site/style.css): night, bone, dim, a hairline rule,
+# a serif for display and a sans for everything else.
+NIGHT, BONE, DIM, RULE = "#000000", "#ece6da", "#8d8d8d", "#222222"
+DISPLAY_FONT, BODY_FONT = "Cormorant Garamond", "Alegreya Sans"
 # Tiles keep this size at every window size; the grid changes its number of columns instead.
 TILE_W, TILE_H = 384, 420
 COVER_W, COVER_H = TILE_W, 216
-TILE_GAP, GRID_MARGIN = 0, 12
 TEXT_W = TILE_W - 28  # text width inside the tile's padding
 PAD = 9  # room around each tile for its glow; it is also the gap between tiles
-CARD_RADIUS = 14
-TILE_BG = (0.086, 0.094, 0.122)  # #16181f, the tile colour the cover fades into
-INK_DARK, INK_LIGHT = "#0b0c10", "#ffffff"
-
+TILE_GAP, GRID_MARGIN = 0, 12
+CARD_RADIUS = 0
+TILE_BG = (0, 0, 0)
 
 def columns(width):
     """Tiles per row that fit in a usable `width` (the room the tiles themselves get)."""
     return max(1, (width + TILE_GAP) // (TILE_W + 2 * PAD + TILE_GAP))
+
+
+def register_fonts():
+    """Show the launcher's own copies of the site's two typefaces to this process.
+
+    Neither is installed on the machine and both are loaded from Google Fonts on the site; they
+    ship in launcher/fonts (SIL Open Font License). fontconfig, which GTK already uses, takes a
+    private folder for the running process. Returns {family: file} as resolved from that folder,
+    or None for a family that could not be loaded (the stylesheet then falls back to a serif)."""
+    found = {DISPLAY_FONT: None, BODY_FONT: None}
+    if not FONTS.is_dir():
+        return found
+    try:
+        import ctypes
+        fc = ctypes.CDLL("libfontconfig.so.1")
+    except OSError:
+        return found
+    c = ctypes
+    fc.FcConfigGetCurrent.restype = c.c_void_p
+    fc.FcConfigAppFontAddDir.argtypes = [c.c_void_p, c.c_char_p]
+    fc.FcConfigAppFontAddDir.restype = c.c_int
+    fc.FcConfigSetCurrent.argtypes = [c.c_void_p]
+    fc.FcNameParse.argtypes = [c.c_char_p]
+    fc.FcNameParse.restype = c.c_void_p
+    fc.FcFontMatch.argtypes = [c.c_void_p, c.c_void_p, c.POINTER(c.c_int)]
+    fc.FcFontMatch.restype = c.c_void_p
+    fc.FcPatternGetString.argtypes = [c.c_void_p, c.c_char_p, c.c_int, c.POINTER(c.c_char_p)]
+    fc.FcPatternGetString.restype = c.c_int
+    config = fc.FcConfigGetCurrent()
+    if not fc.FcConfigAppFontAddDir(config, os.fsencode(FONTS)):
+        return found
+    fc.FcConfigSetCurrent(config)  # the match cache only sees the new folder after this
+    for family in found:
+        pattern = fc.FcNameParse(f"{family}:weight=regular".encode())
+        file_ = c.c_char_p()
+        match = fc.FcFontMatch(config, pattern, c.byref(c.c_int()))  # fontconfig insists on a result slot
+        found_it = match and fc.FcPatternGetString(match, b"file", 0, c.byref(file_)) == 0  # 0: a match
+        path = os.fsdecode(file_.value) if found_it and file_.value else ""
+        if os.path.realpath(path).startswith(os.path.realpath(FONTS)):
+            found[family] = path
+    return found
 
 
 def accent_rgb(accent):
@@ -51,60 +96,55 @@ def accent_rgb(accent):
     return tuple(int(accent[i:i + 2], 16) / 255 for i in (1, 3, 5))
 
 
-def rgba(accent, alpha):
-    """A CSS colour: the accent at the given opacity."""
-    r, g, b = accent_rgb(accent)
-    return f"rgba({round(r * 255)},{round(g * 255)},{round(b * 255)},{alpha:g})"
-
-
-def ink_for(accent):
-    """Text colour that reads on the accent: dark on a light accent, white on a dark one."""
-    lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in accent_rgb(accent)]
-    luminance = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
-    return INK_DARK if luminance > 0.45 else INK_LIGHT
-
 BASE_CSS = """
-window { background-color: #0a0b0f; }
-.titlebar { background-color: #07080b; border-color: #1b1e27; }
-.titlebar .title { color: #f2f4f8; font-weight: 700; letter-spacing: 3px; }
-.titlebar .subtitle { color: #8b91a3; font-size: 95%%; font-family: "Adwaita Sans"; }
-.tile { background-color: #16181f; border: 1px solid #262a35; border-radius: %dpx; }
-.title { color: #ffffff; font-family: "Adwaita Sans"; font-size: 148%%; font-weight: 800;
-         text-shadow: 0 1px 4px rgba(0,0,0,0.85); }
-.variant .title { font-size: 118%%; }
-.teaches { color: #d5d9e3; font-family: "Adwaita Sans"; font-size: 97%%; }
-.dim { color: #8b91a3; font-family: "Adwaita Sans"; font-size: 90%%; }
-.state { color: #aab0c2; font-family: monospace; font-size: 88%%; }
-.switchrow, .section { color: #c3c8d6; font-family: "Adwaita Sans"; }
-.section { font-size: 110%%; font-weight: 700; letter-spacing: 2px; }
-button.play { padding: 7px 8px; min-width: 64px; font-size: 102%%; font-weight: 700;
-              border-radius: 999px; border: none; box-shadow: none; font-family: "Adwaita Sans"; }
-button.icon { padding: 5px 3px; min-width: 34px; border-radius: 999px; border: none;
-              background-color: alpha(#ffffff, 0.07); color: #c3c8d6; box-shadow: none; }
-button.icon:hover { background-color: alpha(#ffffff, 0.16); color: #ffffff; }
-button.icon:disabled { opacity: 0.4; }
-button.icon:disabled:hover { background-color: alpha(#ffffff, 0.07); }
-""" % CARD_RADIUS
-
-
-def shade(accent, factor):
-    """The accent taken towards white (factor > 0) or black (factor < 0), as '#rrggbb'."""
-    out = []
-    for c in accent_rgb(accent):
-        c = c + (1 - c) * factor if factor > 0 else c * (1 + factor)
-        out.append(round(max(0, min(1, c)) * 255))
-    return "#%02x%02x%02x" % tuple(out)
+window { background-color: %s; }
+.titlebar { background-color: %s; border-color: %s; }
+.titlebar .title { color: %s; }
+.house { color: %s; font-family: "%s"; font-size: 78%%; font-weight: 700; letter-spacing: 3px; }
+.section { color: %s; font-family: "%s"; font-size: 88%%; font-weight: 700; letter-spacing: 3px;
+           border-bottom: 1px solid %s; padding-bottom: 8px; }
+.tile { background-color: %s; border: 1px solid %s; }
+.title { color: %s; font-family: "%s"; font-size: 165%%; font-weight: 600; letter-spacing: 2px; }
+.variant .title { font-size: 130%%; }
+.dim { color: %s; font-family: "%s"; font-size: 90%%; }
+.state { color: %s; font-family: monospace; font-size: 88%%; }
+.switchrow { color: %s; font-family: "%s"; font-size: 95%%; }
+switch { background-color: #2a2a2a; border-color: #444444; }
+switch:checked { background-color: %s; }
+button.play { padding: 8px 16px; min-width: 64px; font-size: 100%%; font-weight: 700;
+              letter-spacing: 2px; border-radius: 2px; border: none;
+              box-shadow: none; background-color: %s; color: %s; font-family: "%s"; }
+button.play:hover { background-color: #ffffff; }
+button.play label { color: %s; font-weight: 700; letter-spacing: 2px; }
+button.play:disabled { opacity: 0.35; }
+button.icon { padding: 5px 8px; min-width: 34px; border-radius: 2px; border: 1px solid #444444;
+              background-color: rgba(0, 0, 0, 0.7); color: %s; box-shadow: none; }
+button.icon:hover { border-color: %s; }
+button.icon:disabled { opacity: 0.35; }
+""" % (
+    NIGHT, NIGHT, RULE, BONE,
+    DIM, BODY_FONT,
+    DIM, BODY_FONT, RULE,
+    NIGHT, RULE,
+    BONE, DISPLAY_FONT,
+    DIM, BODY_FONT,
+    DIM,
+    BONE, BODY_FONT,
+    BONE,
+    BONE, NIGHT, BODY_FONT,
+    NIGHT,
+    BONE,
+    BONE,
+)
 
 
 def game_css(game):
-    """The rules that give one game's tile its own accent: Play button, hover and running look."""
-    slug, accent, ink = game.slug, game.accent, ink_for(game.accent)
+    """What is specific to one game's tile: bone border under the pointer, and while the game
+    runs its accent colour on the border and the state line. Everything else on a tile is the
+    site's black and bone."""
+    slug, accent = game.slug, game.accent
     return (
-        f"#card-{slug} button.play {{ background-image: linear-gradient({shade(accent, 0.18)}, {accent});"
-        f" color: {ink}; }}\n"
-        f"#card-{slug} button.play:hover {{ background-image: linear-gradient({shade(accent, 0.38)}, {shade(accent, 0.1)}); }}\n"
-        f"#card-{slug} button.play label {{ color: {ink}; font-weight: 700; }}\n"
-        f"#card-{slug}.hover {{ border-color: {rgba(accent, 0.75)}; }}\n"
+        f"#card-{slug}.hover {{ border-color: {BONE}; }}\n"
         f"#card-{slug}.running {{ border-color: {accent}; }}\n"
         f"#state-{slug}.running {{ color: {accent}; font-weight: 700; }}\n")
 
@@ -266,24 +306,16 @@ def wait_for_log(log_path, text, timeout=5):
     return False
 
 
-def rounded_top_path(cr, wd, ht, r):
-    cr.move_to(0, r)
-    cr.arc(r, r, r, 3.14159, 4.71239)
-    cr.line_to(wd - r, 0)
-    cr.arc(wd - r, r, r, 4.71239, 6.28319)
-    cr.line_to(wd, ht)
-    cr.line_to(0, ht)
-    cr.close_path()
+def rounded_top_path(cr, wd, ht):
+    cr.rectangle(0, 0, wd, ht)
 
 
 class Cover(Gtk.DrawingArea):
-    """The tile's picture: the game's own art, centre-cropped to the cover, rounded at the top,
-    fading into the tile at the bottom so the title reads on it."""
+    """The tile's picture: the game's own art, centre-cropped to the cover, square like the site."""
 
     def __init__(self, game):
         super().__init__()
         self.set_size_request(COVER_W, COVER_H)
-        self.accent = game.accent
         self.pixbuf = None
         path = cover_path(game)
         if path:
@@ -295,7 +327,7 @@ class Cover(Gtk.DrawingArea):
 
     def on_draw(self, cr):
         wd, ht = self.get_allocated_width(), self.get_allocated_height()
-        rounded_top_path(cr, wd, ht, CARD_RADIUS)
+        rounded_top_path(cr, wd, ht)
         cr.clip()
         if self.pixbuf:
             pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
@@ -306,22 +338,16 @@ class Cover(Gtk.DrawingArea):
             Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
             cr.paint()
             cr.restore()
-        else:  # no art yet: the game's own colour, fading into the dark
-            accent = accent_rgb(self.accent)
+        else:  # no art yet: a quiet grey fading into the night
             grad = cairo.LinearGradient(0, 0, wd, ht)
-            grad.add_color_stop_rgb(0, *accent)
-            grad.add_color_stop_rgb(1, 0.07, 0.08, 0.10)
+            grad.add_color_stop_rgb(0, 0.10, 0.10, 0.10)
+            grad.add_color_stop_rgb(1, *TILE_BG)
             cr.set_source(grad)
             cr.paint()
-            cr.set_source_rgba(1, 1, 1, 0.12)
+            cr.set_source_rgba(1, 1, 1, 0.10)
             for i in range(1, 7):
                 cr.arc(wd * 0.8, ht * 0.2, i * 26, 0, 6.28319)
                 cr.stroke()
-        fade = cairo.LinearGradient(0, ht - 130, 0, ht)
-        fade.add_color_stop_rgba(0, *TILE_BG, 0)
-        fade.add_color_stop_rgba(1, *TILE_BG, 1)
-        cr.set_source(fade)
-        cr.paint()
         return False
 
 
@@ -336,9 +362,32 @@ def button(label, icon, tooltip, css="", flat=True):
 
 
 def section_label(text):
-    label = Gtk.Label(label=text.upper(), halign=Gtk.Align.START, xalign=0, margin_left=6)
+    """A shelf heading as on the site: small, wide-spaced capitals in dim grey over a hairline rule."""
+    label = Gtk.Label(label=text.upper(), halign=Gtk.Align.FILL, xalign=0, margin_top=14)
     label.get_style_context().add_class("section")
     return label
+
+
+def crest_widget():
+    """The header's title: the site's wordmark over its house line, or just the name if the
+    picture is missing."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    if LOGO.is_file():
+        try:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(str(LOGO), 220, 81)
+            crest = Gtk.Image.new_from_pixbuf(pixbuf)
+        except GLib.Error:
+            crest = None
+    else:
+        crest = None
+    if crest is None:
+        crest = Gtk.Label(label=NAME)
+    box.pack_start(crest, False, False, 0)
+    house = Gtk.Label(label="ENGINEERING GAMES \u00b7 THIS MACHINE")
+    house.get_style_context().add_class("house")
+    box.pack_start(house, False, False, 0)
+    box.crest, box.crest_path = crest, str(LOGO) if LOGO.is_file() else None
+    return box
 
 
 def rounded_path(cr, x, y, wd, ht, r):
@@ -352,8 +401,9 @@ def rounded_path(cr, x, y, wd, ht, r):
 
 
 class Card(Gtk.Box):
-    """One game: a fixed-size tile (cover, name, live branch and state, the buttons) with its
-    accent colour glowing around it. The glow is what the card paints; the tile is `self.tile`."""
+    """One game: a fixed-size tile (name, cover, live branch and state, the buttons). While the
+    game runs its accent colour glows around the tile; that glow is what the card paints.
+    The tile itself is `self.tile`."""
 
     STEPS = 6  # rings of the glow, each fainter
 
@@ -387,33 +437,23 @@ class Card(Gtk.Box):
         tile.connect("enter-notify-event", lambda *_: self._hover(True))
         tile.connect("leave-notify-event", lambda *_: self._hover(False))
 
+        # As on the site: the name in the display serif, then the picture whole, then the facts.
+        self.title = Gtk.Label(label=game.title, halign=Gtk.Align.START, xalign=0, wrap=True,
+                               max_width_chars=40, margin_start=14, margin_end=14, margin_top=12,
+                               margin_bottom=10)
+        self.title.get_style_context().add_class("title")
         cover = Cover(game)
-        title = Gtk.Label(label=game.title, halign=Gtk.Align.START, valign=Gtk.Align.END, xalign=0,
-                          wrap=True, max_width_chars=30, margin_left=16, margin_right=16,
-                          margin_bottom=12)
-        title.get_style_context().add_class("title")
-        top = Gtk.Overlay()
-        top.set_size_request(COVER_W, COVER_H)
-        top.add(cover)
-        top.add_overlay(title)
-        top.set_overlay_pass_through(title, True)  # a child property: only after add_overlay
 
         self.state = Gtk.Label(halign=Gtk.Align.START, xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self.state.set_size_request(TEXT_W, -1)  # a long branch line is cut, never the tile widened
         self.state.set_name(f"state-{game.slug}")
         self.state.get_style_context().add_class("state")
-        teaches = Gtk.Label(label=game.teaches, halign=Gtk.Align.START, xalign=0, wrap=True,
-                            max_width_chars=52)
-        # Wrapped labels ask for their height at their narrowest: give them the full text width
-        # (tile minus its padding) so they always report two lines.
-        teaches.set_size_request(TEXT_W, -1)
-        teaches.get_style_context().add_class("teaches")
         self.note = Gtk.Label(label=game.note, halign=Gtk.Align.START, xalign=0, wrap=True,
                                max_width_chars=52, ellipsize=Pango.EllipsizeMode.END, lines=2)
         self.note.set_size_request(TEXT_W, -1)
         self.note.get_style_context().add_class("dim")
 
-        self.play = button("Play", "media-playback-start", "Start the game", css="play")
+        self.play = button("PLAY", "media-playback-start", "Start the game", css="play")  # capitals: GTK 3 has no text-transform
         self.play.set_hexpand(True)
         self.play.connect("clicked", lambda _b: app.start(game))
         self.stop_btn = button("", "media-playback-stop", "Stop the game", css="icon")
@@ -431,13 +471,13 @@ class Card(Gtk.Box):
             controls.pack_start(b, False, False, 0)
 
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, border_width=14)
-        body.pack_start(teaches, False, False, 0)
         body.pack_start(self.state, False, False, 0)
         body.pack_start(self.note, False, False, 0)
         body.pack_end(controls, False, False, 0)
 
         inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        inner.pack_start(top, False, False, 0)
+        inner.pack_start(self.title, False, False, 0)
+        inner.pack_start(cover, False, False, 0)
         inner.pack_start(body, True, True, 0)
         # A frame of exactly the tile size. It never asks for more than that, whatever the content
         # wants: the content is laid out at 384 x 420 and anything beyond is clipped.
@@ -462,22 +502,17 @@ class Card(Gtk.Box):
         self.queue_draw()
 
     def on_draw(self, _widget, cr):
-        """The accent colour glowing out from behind the tile: faint always, strong on hover,
-        breathing while the game runs."""
+        """The accent colour glowing around the tile while the game runs, breathing. A tile that
+        is not running paints nothing: black, a hairline rule, and the picture, as on the site."""
         wd, ht = self.get_allocated_width(), self.get_allocated_height()
-        if wd <= 2 * PAD or ht <= 2 * PAD:
+        if self.proc is None or wd <= 2 * PAD or ht <= 2 * PAD:
             return False
-        strength = 0.28
-        if self.proc is not None:
-            strength = 0.75 + 0.25 * (0.5 + 0.5 * math.sin(
-                GLib.get_monotonic_time() / 1e6 * 3.5))
-        elif self.tile.get_style_context().has_class("hover"):
-            strength = 0.8
+        strength = 0.75 + 0.25 * (0.5 + 0.5 * math.sin(GLib.get_monotonic_time() / 1e6 * 3.5))
         r, g, b = accent_rgb(self.game.accent)
         for i in range(self.STEPS, 0, -1):  # outermost ring first
             spread = PAD * i / self.STEPS
-            rounded_path(cr, PAD - spread, PAD - spread, wd - 2 * (PAD - spread), ht - 2 * (PAD - spread),
-                         CARD_RADIUS + spread)
+            rounded_path(cr, PAD - spread, PAD - spread, wd - 2 * (PAD - spread),
+                         ht - 2 * (PAD - spread), 2 + spread)
             cr.set_source_rgba(r, g, b, strength * 0.11)
             cr.fill()
         return False  # the tile paints over the middle
@@ -525,12 +560,16 @@ class Card(Gtk.Box):
 
 
 class Launcher(Gtk.Application):
-    def __init__(self):
-        super().__init__(application_id="in.ixaxaar.blackmetal.launcher")
+    def __init__(self, application_id=None):
+        # The launcher is single-instance per id. Tests and `make shot` pass their own id so they
+        # get their own window and never open one in a launcher that is already running.
+        super().__init__(application_id=application_id or os.environ.get(
+            "BLACKMETAL_APP_ID", "in.ixaxaar.blackmetal.launcher"))
         self.cards = {}
 
     def do_activate(self):
         Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+        register_fonts()  # before anything is measured: the typefaces decide the sizes
         games = load_config()
         self.css = Gtk.CssProvider()
         per_game = "".join(game_css(g) for g in games)
@@ -542,16 +581,18 @@ class Launcher(Gtk.Application):
                                                 default_height=880)
         # Never narrower than two tiles side by side; tiles keep their size, so this is a hard floor.
         self.min_width = 2 * TILE_W + 4 * PAD + 2 * GRID_MARGIN
-        win.set_app_paintable(True)  # the window's background is painted in on_draw_bg
-        win.connect("draw", self.on_draw_bg)
 
-        header = Gtk.HeaderBar(title=NAME, subtitle="Engineering games on this machine",
-                               show_close_button=True, decoration_layout=":minimize,maximize,close")
+        # The title is for the window manager and the tabs; the header itself shows the wordmark.
+        header = Gtk.HeaderBar(title=NAME, show_close_button=True,
+                               decoration_layout=":minimize,maximize,close")
+        header_title = crest_widget()
+        self.crest, self.crest_path = header_title.crest, header_title.crest_path
+        header.set_custom_title(header_title)
         header.get_style_context().add_provider(self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.variants = Gtk.Switch(active=True, valign=Gtk.Align.CENTER, tooltip_text=(
             "Show the extra worktree folders (other branches of a game)"))
         self.variants.connect("state-set", lambda *_: self.show_variants(self.variants.get_active()))
-        switch_label = Gtk.Label(label="Worktree variants", margin_right=8)
+        switch_label = Gtk.Label(label="Worktree variants", margin_end=8)
         switch_label.get_style_context().add_class("switchrow")
         header.pack_end(self.variants)
         header.pack_end(switch_label)
@@ -669,24 +710,6 @@ class Launcher(Gtk.Application):
         self.variants_block.set_visible(on)
         if on:
             self.reflow(self.width_now)  # a shelf that was hidden has no layout yet
-
-    def on_draw_bg(self, _widget, cr):
-        """Near-black, with a soft pool of each game's colour behind its tile."""
-        wd, ht = self.win.get_allocated_width(), self.win.get_allocated_height()
-        cr.set_source_rgb(0.039, 0.043, 0.059)  # #0a0b0f
-        cr.paint()
-        for card in self.cards.values():
-            if not card.get_mapped():
-                continue
-            x, y = card.translate_coordinates(self.win, 0, 0)
-            cx, cy = x + card.get_allocated_width() / 2, y + 60
-            glow = cairo.RadialGradient(cx, cy, 0, cx, cy, 330)
-            r, g, b = accent_rgb(card.game.accent)
-            glow.add_color_stop_rgba(0, r, g, b, 0.17 if card.game.kind == "game" else 0.10)
-            glow.add_color_stop_rgba(1, r, g, b, 0)
-            cr.set_source(glow)
-            cr.paint()
-        return False  # let the widgets paint on top
 
     def _load_repo_info(self):
         for card in list(self.cards.values()):

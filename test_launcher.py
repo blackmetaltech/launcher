@@ -106,17 +106,22 @@ class LookTest(unittest.TestCase):
         self.assertEqual(launcher.columns(2000), 4)
         self.assertEqual(launcher.columns(300), 1, "a width too narrow for a tile still gets one")
 
-    def test_ink_follows_accent_brightness(self):
-        self.assertEqual(launcher.ink_for("#f2b705"), "#0b0c10")
-        self.assertEqual(launcher.ink_for("#2f6f8f"), "#ffffff")
+    def test_the_palette_is_the_site_s(self):
+        # blackmetal.tech/style.css: night, bone, dim, rule; its two typefaces.
+        self.assertEqual((launcher.NIGHT, launcher.BONE, launcher.DIM, launcher.RULE),
+                         ("#000000", "#ece6da", "#8d8d8d", "#222222"))
+        self.assertEqual(launcher.DISPLAY_FONT, "Cormorant Garamond")
+        self.assertEqual(launcher.BODY_FONT, "Alegreya Sans")
 
-    def test_rgba_and_rgb(self):
-        self.assertEqual(launcher.rgba("#ff7a1a", 0.5), "rgba(255,122,26,0.5)")
-        self.assertEqual(launcher.accent_rgb("#000000"), (0, 0, 0))
+    def test_the_brand_fonts_ship_with_the_launcher_and_load(self):
+        # Neither face is installed on this machine: the launcher registers its own copies.
+        found = launcher.register_fonts()
+        for family in (launcher.DISPLAY_FONT, launcher.BODY_FONT):
+            self.assertIsNotNone(found.get(family), family)
+            self.assertTrue(str(launcher.FONTS) in found[family], found[family])
 
 
-DISPLAY = None
-DISPLAY = launcher.Gtk.init_check()[0]
+DISPLAY = launcher.Gtk.init_check()[0]  # the tile and window tests open real windows
 
 
 @unittest.skipUnless(DISPLAY, "needs a display")
@@ -176,14 +181,42 @@ class TileTest(unittest.TestCase):
                              (launcher.TILE_W, launcher.TILE_H), c.game.slug)
 
 
-    def test_play_button_uses_the_accent_not_the_system_colour(self):
+    def test_play_button_is_the_site_s_bone_button(self):
         g = next(g for g in launcher.load_config() if g.slug == "grid")
         ctx = self.card(g).play.get_style_context()
         self.assertTrue(ctx.has_class("play"))
         self.assertFalse(ctx.has_class("suggested-action"))
-        css = launcher.game_css(g)
-        self.assertIn(f"linear-gradient({launcher.shade(g.accent, 0.18)}, {g.accent})", css)
-        self.assertIn(f"color: {launcher.ink_for(g.accent)}", css)
+        play = rule(launcher.BASE_CSS, "button.play")
+        self.assertIn("background-color: #ece6da", play)
+        self.assertIn("color: #000000", play)
+        self.assertIn("letter-spacing", play)
+        self.assertEqual(self.card(g).play.get_label(), "PLAY")
+        for game in launcher.load_config():  # no accent fills any more: black, bone, and the picture
+            self.assertNotIn("background-image", launcher.game_css(game), game.slug)
+
+    def test_tiles_do_not_show_the_short_description(self):
+        # "What it teaches" was dropped from the tiles at the owner's request.
+        for g in launcher.load_config():
+            texts = [w.get_text() for w in self.descendants(self.card(g))
+                     if isinstance(w, launcher.Gtk.Label)]
+            self.assertNotIn(g.teaches, texts, g.slug)
+
+    def test_titles_are_set_in_the_brand_serif(self):
+        self.card(launcher.load_config()[0])  # the stylesheet goes on the screen
+        launcher.register_fonts()
+        win = launcher.Gtk.Window()
+        cards = [self.card(g) for g in launcher.load_config()]
+        flow = launcher.Gtk.FlowBox()
+        for c in cards:
+            flow.add(c)
+        win.add(flow)
+        win.show_all()
+        while launcher.Gtk.events_pending():
+            launcher.Gtk.main_iteration()
+        for c in cards:
+            font = c.title.get_style_context().get_property("font", launcher.Gtk.StateFlags.NORMAL)
+            self.assertEqual(font.get_family(), "Cormorant Garamond", c.game.slug)
+            self.assertGreaterEqual(font.get_weight(), 600, c.game.slug)
 
     def painted(self, game):
         """The cover drawn at the full cover size, as a function (x, y) -> (r, g, b, a)."""
@@ -201,19 +234,21 @@ class TileTest(unittest.TestCase):
         return px, cover
 
     def assert_placeholder_at_full_width(self, game):
-        # The game's own colour at the top-left, fading into the tile colour along the whole width.
+        # A quiet grey at the top-left, fading into black along the whole width.
         px, cover = self.painted(game)
         self.assertIsNone(cover.pixbuf)
 
         def close(actual, expected):  # BGRA from the surface, RGB expected
             self.assertLessEqual(max(abs(a - e) for a, e in zip(actual[:3][::-1], expected)), 8, (x, actual))
 
-        # Just inside the rounded top corners: the accent fading towards the dark, all the way
-        # across (a linear gradient from the top-left to the bottom-right corner).
-        for x, expected in ((20, (244, 117, 26)), (364, (83, 48, 26))):
-            close(px(x, 6), expected)
-        for x in (2, 190, 381):  # the bottom is the tile colour across the whole width
-            close(px(x, 214), (22, 24, 31))
+        # Just inside the top corners: grey fading to black, all the way across (a linear
+        # gradient from the top-left to the bottom-right corner).
+        # A linear gradient from the top-left to the bottom-right corner: grey there, black at the
+        # far corner, and the same fade running along the bottom edge, all across the cover.
+        for (x, y), expected in (((20, 6), (24, 24, 24)), ((364, 6), (7, 7, 7)),
+                                 ((2, 214), (19, 19, 19)), ((190, 214), (10, 10, 10)),
+                                 ((381, 214), (4, 4, 4))):
+            close(px(x, y), expected)
 
     def test_cover_with_no_art_draws_the_placeholder_at_full_width(self):
         game = launcher.Game("a", "game", "nope", "A", "t", "#ff7a1a", "n", ["make", "run"], None, [])
@@ -257,9 +292,18 @@ class TileTest(unittest.TestCase):
         self.assertFalse(card.tile.get_style_context().has_class("running"))
 
 
+def rule(css, selector):
+    """The declarations of the rule with exactly this `selector` in a stylesheet."""
+    for chunk in css.split("}"):
+        head, _, body = chunk.partition("{")
+        if head.strip() == selector:
+            return body
+    raise AssertionError(f"no rule for {selector!r}")
+
+
 def in_app(check, settle_ms=700):
     """Run the launcher's real window, hand it to `check` once it has settled, and report back."""
-    app = launcher.Launcher()
+    app = launcher.Launcher(application_id="in.ixaxaar.blackmetal.launcher.test")
     result = {}
 
     def look():
@@ -320,6 +364,19 @@ class WindowTest(unittest.TestCase):
                         failures.append(f"{name[6:]}: {e}")
         in_app(check)
         self.assertEqual(failures, [], "\n".join(failures))
+
+    def check_the_header_shows_the_wordmark(self, app):
+        self.assertEqual(app.win.get_title(), "BLACKMETAL")
+        self.assertTrue(app.crest.get_visible())
+        self.assertEqual(app.crest_path, str(launcher.LOGO))
+        self.assertEqual(app.crest.get_pixbuf().get_width(), 220)
+
+    def check_section_headings_carry_the_site_s_rule(self, app):
+        for shelf, text in ((app.sections["game"], "GAMES"), (app.sections["variant"], "WORKTREE VARIANTS")):
+            heading = shelf.get_parent().get_children()[0]
+            self.assertEqual(heading.get_text(), text)
+            self.assertTrue(heading.get_style_context().has_class("section"))
+        self.assertIn("border-bottom: 1px solid #222222", rule(launcher.BASE_CSS, ".section"))
 
     def check_games_and_variants_live_in_their_own_sections(self, app):
         self.assertEqual(set(app.sections), {"game", "variant"})
