@@ -178,6 +178,36 @@ class TileTest(unittest.TestCase):
         cover.on_draw(cairo.Context(surface))
         self.assertFalse(cover.on_draw(cairo.Context(surface)))
 
+    def descendants(self, widget):
+        if not hasattr(widget, "get_children"):  # a leaf such as the cover
+            return
+        for child in widget.get_children():
+            yield child
+            yield from self.descendants(child)
+
+    def test_tile_has_no_fresh_save_option(self):
+        # There used to be a "Fresh save" checkbox; it is gone, for every game, even where the
+        # game's folder still has the command for it.
+        for g in launcher.load_config():
+            kinds = {type(w).__name__ for w in self.descendants(self.card(g))}
+            self.assertNotIn("CheckButton", kinds, g.slug)
+
+    def test_the_pulse_starts_with_the_game_and_stops_with_it(self):
+        # Stop after a running game used to fail on the tick callback's handle and leave the tile
+        # saying "running".
+        win = launcher.Gtk.Window()
+        card = self.card(launcher.load_config()[0])
+        win.add(card)
+        win.show_all()
+        card.set_repo_info("master", False)
+        self.assertFalse(card.ticking)
+        card.set_running(True)
+        self.assertTrue(card.ticking)
+        self.assertTrue(card.tile.get_style_context().has_class("running"))
+        card.set_running(False)
+        self.assertFalse(card.ticking)
+        self.assertFalse(card.tile.get_style_context().has_class("running"))
+
 
 def in_app(check, settle_ms=700):
     """Run the launcher's real window, hand it to `check` once it has settled, and report back."""
@@ -195,7 +225,11 @@ def in_app(check, settle_ms=700):
     app.run([])
     if "error" in result:
         raise result["error"]
-    return result.get("value")
+    if "value" not in result:
+        # The launcher is single-instance: with one already open, this one hands over to it and
+        # returns at once. That must never read as a pass.
+        raise AssertionError("the launcher's own window never came up: is another launcher already running?")
+    return result["value"]
 
 
 def pump():
@@ -278,6 +312,31 @@ class WindowTest(unittest.TestCase):
             right = shelf.get_allocated_width() - last.translate_coordinates(shelf, 0, 0)[0] \
                 - last.get_allocated_width()
             self.assertLessEqual(abs(right - left), 2, (width, "leftover space is not split evenly"))
+
+    def check_play_runs_the_plain_start_command(self, app):
+        # A stand-in process for the game, so no Godot build is started on the desktop.
+        game = next(g for g in launcher.load_config() if g.slug == "grid")  # a game with a fresh-save command
+        seen = []
+        real_launch = launcher.launch
+        launcher.launch = lambda repo, log, cmd: (seen.append(cmd), real_launch(repo, log, ["sleep", "300"]))[1]
+        try:
+            app.start(game)
+            pump()
+            proc = app.cards["grid"].proc
+            app.stop(game)
+            for _ in range(80):  # Stop works in a helper thread: give it time to end the process
+                if proc.poll() is not None:
+                    break
+                pump()
+                time.sleep(0.1)
+        finally:
+            launcher.launch = real_launch
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        self.assertEqual(seen, [game.run])
+        self.assertIsNotNone(proc.poll(), "Stop left the game running")
+        self.assertTrue(app.cards["grid"].state.get_text().startswith("Stopped"))
 
     def check_every_tile_is_inside_its_shelf(self, app):
         # A tile placed outside its shelf would be cut off or push the window wider.

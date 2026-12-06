@@ -83,7 +83,6 @@ button.icon { padding: 5px 3px; min-width: 34px; border-radius: 999px; border: n
 button.icon:hover { background-color: alpha(#ffffff, 0.16); color: #ffffff; }
 button.icon:disabled { opacity: 0.4; }
 button.icon:disabled:hover { background-color: alpha(#ffffff, 0.07); }
-checkbutton { color: #c3c8d6; font-family: "Adwaita Sans"; font-size: 92%%; }
 """ % CARD_RADIUS
 
 
@@ -365,6 +364,7 @@ class Card(Gtk.Box):
         self.watch = None
         self.base = ""
         self.ticking = False
+        self.tick_id = 0
         self.set_size_request(TILE_W + 2 * PAD, TILE_H + 2 * PAD)
         self.set_halign(Gtk.Align.FILL)
         self.connect("draw", self.on_draw)
@@ -377,7 +377,7 @@ class Card(Gtk.Box):
             style.add_class("variant")
         self.add_provider(tile, app.css)
         tile.set_size_request(TILE_W, TILE_H)
-        for side in (tile.set_margin_left, tile.set_margin_right, tile.set_margin_bottom):
+        for side in (tile.set_margin_start, tile.set_margin_end, tile.set_margin_bottom):
             side(PAD)
         tile.set_margin_top(0)
         tile.set_halign(Gtk.Align.CENTER)
@@ -412,10 +412,6 @@ class Card(Gtk.Box):
         self.note.set_size_request(TEXT_W, -1)
         self.note.get_style_context().add_class("dim")
 
-        self.fresh = Gtk.CheckButton(label="Fresh save", tooltip_text=(
-            "Start with an empty, separate save. Your own save is not touched."))
-        self.fresh.set_no_show_all(True)
-        self.fresh.set_visible(game.fresh is not None)
         self.play = button("Play", "media-playback-start", "Start the game", css="play")
         self.play.set_hexpand(True)
         self.play.connect("clicked", lambda _b: app.start(game))
@@ -429,7 +425,6 @@ class Card(Gtk.Box):
 
         controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         controls.set_hexpand(True)  # so Play fills the row up to the round buttons
-        controls.pack_start(self.fresh, False, False, 0)
         controls.pack_start(self.play, True, True, 8)
         for b in (self.stop_btn, log, folder):
             controls.pack_start(b, False, False, 0)
@@ -491,9 +486,12 @@ class Card(Gtk.Box):
         return True
 
     def set_ticking(self, on):
-        if on != self.ticking:
-            self.ticking = on
-            (self.add_tick_callback if on else self.remove_tick_callback)(self._tick)
+        """Run the pulse callback while the game runs, and only then."""
+        if on and not self.ticking:
+            self.tick_id = self.add_tick_callback(self._tick)
+        elif not on and self.ticking:
+            self.remove_tick_callback(self.tick_id)
+        self.ticking = on
 
     # -- state -----------------------------------------------------------------
     def _show_state(self, word):
@@ -700,7 +698,7 @@ class Launcher(Gtk.Application):
         if card.proc is not None:
             return
         log = LOGS / f"{game.slug}.log"
-        cmd = game.fresh if card.fresh.get_active() and game.fresh else game.run
+        cmd = game.run
         try:
             card.proc = launch(game.path, log, cmd)
         except OSError as e:
