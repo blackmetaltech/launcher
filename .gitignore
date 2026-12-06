@@ -1,0 +1,4 @@
+# Output of the launcher, and Python
+/logs/
+__pycache__/
+*.pyc
