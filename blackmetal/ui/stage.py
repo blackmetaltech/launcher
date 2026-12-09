@@ -226,7 +226,8 @@ class Stage(QWidget):
         """A picture finished: fade it in over the plate (240 ms)."""
         self.sync_scene(ms=240)
         self.warm_neighbours()
-        self.relayout()
+        if not self.liner_pending:  # not while the liner is changing over: it swaps when its fade-out ends
+            self.relayout()
         self.update()
 
     # ---------------------------------------------------------------- selection
@@ -236,6 +237,7 @@ class Stage(QWidget):
         now = self.anim.clock()
         fast = now - self.last_change < 0.2
         self.last_change = now
+        self.liner_pending = not (fast or self.start_ms is not None) and self.anim.duration(90, "fade") > 0
         old, self.slug = self.slug, slug
         item = self.selected()
         self.ink_from = QColor(self.ink)
@@ -269,7 +271,10 @@ class Stage(QWidget):
     def set_liner_mix(self, v):
         self.liner_mix = v
 
+    liner_pending = False  # a change of game is fading the old liner out; the new one is not laid out yet
+
     def liner_swap(self):
+        self.liner_pending = False
         self.relayout()
         self.liner_rise = 1.0
         self.anim.go("rise", 1.0, 0.0, 180, lambda v: setattr(self, "liner_rise", v), "out", "move")

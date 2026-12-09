@@ -1461,6 +1461,34 @@ class StageTest(unittest.TestCase):
         self.assertEqual(self.s.ink.name(), "#3e93bd")
         self.assertEqual(self.s.content().kicker, "Neuroscience")
 
+    def test_a_picture_arriving_mid_change_does_not_swap_the_liner_early(self):
+        s = self.s
+        s.motion = s.anim.motion = "full"
+        self.rig.install("gigawatt")
+        self.rig.install("grid")
+        self.rig.select("gigawatt")
+        s.last_change = -1e9
+        t = [s.anim.clock()]
+        s.anim.clock = lambda: t[0]
+        try:
+            s.select("grid")
+            self.assertEqual(s.content_.title, "GIGAWATT")  # the old liner fades out first
+            s.on_art()  # a picture finishing in the background, 20 ms in
+            t[0] += 0.02
+            s.anim.tick(t[0])
+            s.on_art()
+            self.assertEqual(s.content_.title, "GIGAWATT")
+            t[0] += 0.2
+            s.anim.tick(t[0])
+            self.assertEqual(s.content_.title, "GRID")  # swapped when the fade-out ended, not before
+        finally:
+            s.anim.clock = __import__("time").monotonic
+            s.motion = s.anim.motion = "off"
+            s.anim.items.clear()
+            s.anim.loops.clear()
+            s.liner_mix, s.liner_rise, s.blend, s.prev = 1.0, 0.0, 1.0, None
+            self.rig.settle()
+
     def test_a_crossfade_retargets_instead_of_stacking(self):
         s = self.s
         s.motion = s.anim.motion = "full"
