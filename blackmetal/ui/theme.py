@@ -38,7 +38,17 @@ def contrast_on_black(colour):
     return (luminance(colour) + 0.05) / 0.05
 
 
+_INK = {}
+
+
 def accent_ink(accent):
+    """The catalogue accent (a copy of the cached answer: colours are mutable)"""
+    if accent not in _INK:
+        _INK[accent] = _lift(accent)
+    return QColor(_INK[accent])
+
+
+def _lift(accent):
     """The catalogue accent with its HSL lightness raised in steps of 0.5 % until it is at least
     6.0 : 1 on black. It is the colour of every accent-coloured text, fill and ring."""
     c = QColor(accent)
@@ -147,10 +157,16 @@ ROLES = {
 }
 
 
+_FONTS = {}
+
+
 def role_font(role, m, px=None):
     fam, weight, base, track = ROLES[role]
     size = px if px is not None else m.tx(base)
-    return font(fam, size, weight, track, tabular=fam == BODY_FONT)
+    key = (role, size)
+    if key not in _FONTS:
+        _FONTS[key] = font(fam, size, weight, track, tabular=fam == BODY_FONT)
+    return QFont(_FONTS[key])
 
 
 # -- motion (DESIGN 5.4) ------------------------------------------------------------

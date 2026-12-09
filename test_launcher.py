@@ -22,6 +22,25 @@ from blackmetal.ui import model  # noqa: E402
 from blackmetal.ui.model import view_for  # noqa: E402
 from blackmetal.library import Item, Library, guess_command, status  # noqa: E402
 
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+APP = QApplication.instance() or QApplication([])  # one application for the whole run; a core one cannot draw
+
+# A controller's worker thread holds the last reference to it when a test lets go. Python would then
+# free the Qt object on that thread while its timer is registered on the main one, and Qt crashes
+# in the next event loop. The real application keeps its one controller for its whole life, so
+# the tests do the same.
+_ALIVE = []
+_controller_init = Controller.__init__
+
+
+def _keep(self, *args, **kwargs):
+    _controller_init(self, *args, **kwargs)
+    _ALIVE.append(self)
+
+
+Controller.__init__ = _keep
+
 TARGET = _platform.target()
 OTHER = "macos-arm64" if TARGET != "macos-arm64" else "linux-x86_64"
 
@@ -492,9 +511,7 @@ class ControllerTest(Scratch):
         self.assertTrue(wait_until(lambda: (self.apps / "blackmetal-alpha.desktop").is_file()))
 
     def pump(self, check, timeout=10):
-        from PySide6.QtWidgets import QApplication  # one application for the whole run: a core one cannot draw
-        app = QApplication.instance() or QApplication([])
-        return wait_until(lambda: (app.processEvents(), check())[1], timeout)
+        return wait_until(lambda: (APP.processEvents(), check())[1], timeout)
 
     def test_a_failed_download_is_one_plain_sentence_and_the_log_has_the_rest(self):
         text = json.loads(manifest())
@@ -822,95 +839,689 @@ class ThemeTest(unittest.TestCase):
         self.assertEqual(Settings(d / "home").get("motion", "full"), "full")
 
 
-class WindowTest(unittest.TestCase):
-    """The real window, offscreen."""
+SIZES = ((1280, 800), (1920, 1080), (760, 620), (720, 560))
+TEXT_OVER_PICTURE = ("kicker", "title", "teaches", "status", "note", "top", "header", "notice", "rail", "rail_peek",
+                     "heading", "body")
+
+
+class StageTest(unittest.TestCase):
+    """The real window, offscreen, with the seven games of the shipped catalogue as released builds."""
 
     @classmethod
     def setUpClass(cls):
-        from PySide6.QtWidgets import QApplication
         from blackmetal.ui import art
         from blackmetal.ui.window import QSS
-        cls.app = QApplication.instance() or QApplication([])
+        from tools.rig import Rig
         art.load_fonts()
-        cls.app.setStyleSheet(QSS)
+        APP.setStyleSheet(QSS)
+        cls.dir = Path(tempfile.mkdtemp())
+        cls.rig = Rig(cls.dir)
+        cls.slugs = [i.slug for i in cls.rig.s.items]
 
-    def build(self, folder):
-        from blackmetal.ui.window import Window
-        write(folder / "games.json", manifest(targets=(TARGET, OTHER), **{"note": "N" * 400}))
-        controller = Controller(folder / "home", str(folder / "games.json"))
-        controller.bundled = catalog.parse_manifest(Path(folder / "games.json").read_text(), str(folder))
-        controller.catalogue = controller.bundled
-        local = controller.library.add_manual("Local", folder, ["true"])
-        folder.mkdir(parents=True, exist_ok=True)
-        window = Window(controller)
-        window.show()
-        self.app.processEvents()
-        return window, controller, local
+    @classmethod
+    def tearDownClass(cls):
+        cls.rig.close()
+        shutil.rmtree(cls.dir, ignore_errors=True)
 
-    def test_tiles_follow_the_window_width_and_keep_their_size(self):
-        dir_ = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, dir_, ignore_errors=True)
-        window, controller, local = self.build(dir_)
-        tiles = window.grid.tiles
-        by_slug = {t.slug: t for t in tiles}
-        self.assertEqual(sorted(by_slug), ["alpha", "local"])
-        for width, per_row in ((1240, 2), (900, 2), (1900, 3)):
-            window.resize(width, 880)
-            for _ in range(4):
-                self.app.processEvents()
-            self.assertEqual(window.grid.width(), window.view.viewport().width())
-            first_row = [t for t in tiles if t.y() == 0]
-            width_now = window.grid.width()
-            n = min(per_row, len(tiles))
-            self.assertEqual(len(first_row), n, width)
-            for t in tiles:
-                self.assertEqual((t.width(), t.height()), (402, 438))
-                self.assertTrue(0 <= t.x() and t.x() + t.width() <= width_now, (width, t.slug))
-                self.assertTrue(0 <= t.y() and t.y() + t.height() <= window.grid.height(), (width, t.slug))
-            from blackmetal.ui.art import columns
-            self.assertEqual(first_row[0].x(), (width_now - columns(width_now) * 402) // 2, width)  # the rows are centred
-        window.close()
+    def setUp(self):
+        self.rig.reset()
+        self.rig.settle()
 
-    def test_a_game_that_is_not_installed_offers_install(self):
-        dir_ = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, dir_, ignore_errors=True)
-        window, controller, local = self.build(dir_)
-        alpha = window.tile("alpha")
-        self.assertEqual([alpha.row.itemAt(i).widget().text() for i in range(alpha.row.count())], ["INSTALL"])
-        self.assertIsNone(window.tile("nowhere"))
-        window.close()
+    @property
+    def s(self):
+        return self.rig.s
 
-    def row_texts(self, tile):
-        return [tile.row.itemAt(i).widget().text() for i in range(tile.row.count())]
+    def layout_at(self, size):
+        from blackmetal.ui.layout import compute_layout
+        from blackmetal.ui.theme import metrics
+        m = metrics(*size)
+        return m, compute_layout(m, self.s.content(m))
 
-    def test_an_out_of_date_game_offers_update_beside_play(self):
-        dir_ = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, dir_, ignore_errors=True)
-        write(dir_ / "games.json", manifest(version="2.0.0"))
-        controller = Controller(dir_ / "home", str(dir_ / "games.json"))
-        (dir_ / "home" / "games" / "alpha").mkdir(parents=True)
-        controller.library.mark_installed(
-            catalog.parse_manifest(manifest(version="1.0.0"))[0], dir_ / "home" / "games" / "alpha", "1.0.0")
-        controller.bundled = catalog.parse_manifest(Path(dir_ / "games.json").read_text(), str(dir_))
-        controller.catalogue = list(controller.bundled)
-        from blackmetal.ui.window import Window
-        window = Window(controller)
-        tile = window.tile("alpha")
-        self.assertEqual(self.row_texts(tile), ["PLAY", "STOP", "LOG", "OPEN", "UPDATE", "\u22ef"])
-        self.assertTrue(tile.row.itemAt(0).widget().isEnabled(), "the old release still plays")
-        self.assertIn("Update available", tile.state.text())
-        window.close()
+    def every_state(self):
+        """(slug, state) for all seven games in every state, the game selected."""
+        from tools.rig import STATES
+        for slug in self.slugs:
+            for state in STATES:
+                self.rig.reset()
+                self.rig.put(slug, state)
+                self.rig.select(slug)
+                yield slug, state
 
-    def test_the_add_dialog_fills_in_the_name_and_the_command_from_the_folder(self):
-        from blackmetal.ui.window import AddGameDialog
+    # -- the numbered checks of the design --------------------------------------------------------
+    def test_1_no_text_is_smaller_than_14_px_at_any_size_in_any_state(self):
+        for slug, state in self.every_state():
+            for size in SIZES:
+                m, L = self.layout_at(size)
+                for rec in L.recs:
+                    self.assertGreaterEqual(rec.px, 14, (slug, state, size, rec.kind, rec.text))
+        for w in self.s.findChildren(QWidget_()):
+            if hasattr(w, "font") and w.font().pixelSize() > 0:
+                self.assertGreaterEqual(w.font().pixelSize(), 14, w)
+        import re
+        from blackmetal.ui.window import QSS
+        for px in re.findall(r"font-size:\s*(\d+)px", QSS):
+            self.assertGreaterEqual(int(px), 14)
+        self.assertNotRegex(QSS, r"font-size:\s*\d+pt")
+
+    def test_2_nothing_overlaps_leaves_the_window_or_is_cut_but_the_few_that_may(self):
+        from PySide6.QtCore import QRectF
+        for slug, state in self.every_state():
+            for size in SIZES:
+                m, L = self.layout_at(size)
+                window = QRectF(0, 0, m.w, m.h)
+                boxes = [(f"{r.kind}:{r.text[:20]}", r.rect) for r in L.recs if not r.control and r.kind != "rail_peek"]
+                boxes += [(f"control:{k}", QRectF(r)) for k, r in L.controls.items()]
+                boxes += [("wordmark", L.rects["wordmark"])]
+                if "print_box" in L.rects:
+                    boxes.append(("print", L.rects["print_box"]))
+                for name, rect in boxes:
+                    self.assertTrue(window.contains(rect), (slug, state, size, name, rect))
+                for i, (a, ra) in enumerate(boxes):
+                    for b, rb in boxes[i + 1:]:
+                        self.assertFalse(ra.intersects(rb), (slug, state, size, a, ra, b, rb))
+                for r in L.recs:  # no cut text, but rail titles, the teaches line and a path
+                    if r.kind not in ("rail", "rail_peek", "teaches") and not (r.kind == "status" and state == "missing"):
+                        self.assertNotIn("\u2026", r.text, (slug, state, size, r.kind))
+
+    def test_2b_the_empty_library_and_the_notice_fit_too(self):
+        from PySide6.QtCore import QRectF
+        from blackmetal.ui.layout import Content, compute_layout
+        from blackmetal.ui.theme import metrics
+        for size in SIZES:
+            m = metrics(*size)
+            for notice in ("", "Catalogue not reached. Showing the games on this computer.", "Up to date"):
+                L = compute_layout(m, Content(empty=True, notice=notice, try_again=notice.startswith("Cat")))
+                boxes = [(r.text, r.rect) for r in L.recs if not r.control]
+                boxes += [(k, QRectF(r)) for k, r in L.controls.items()] + [("wordmark", L.rects["wordmark_empty"])]
+                for name, rect in boxes:
+                    self.assertTrue(QRectF(0, 0, m.w, m.h).contains(rect), (size, name))
+                for i, (a, ra) in enumerate(boxes):
+                    for b, rb in boxes[i + 1:]:
+                        self.assertFalse(ra.intersects(rb), (size, a, b))
+        for size in SIZES:  # a library of one game with the notice: the header row holds both
+            m = metrics(*size)
+            self.rig.reset()
+            c = self.s.content(m)
+            from dataclasses import replace
+            c = replace(c, notice="Catalogue not reached. Showing the games on this computer.", try_again=True)
+            L = compute_layout(m, c)
+            names = [(r.text, r.rect) for r in L.recs if r.kind in ("header", "notice")] + \
+                [("try", QRectF(L.controls["try"]))]
+            for i, (a, ra) in enumerate(names):
+                self.assertGreaterEqual(ra.left(), 0)
+                self.assertLessEqual(ra.right(), m.w)
+                for b, rb in names[i + 1:]:
+                    self.assertFalse(ra.intersects(rb), (size, a, b))
+
+    def test_3_text_over_a_picture_has_a_dark_enough_background(self):
+        from blackmetal.ui import scene
+        from blackmetal.ui.theme import TEXT_ON_PICTURE_MAX_L, metrics
+        art_ = self.rig.art
+        for size in ((1280, 800), (1920, 1080), (760, 620)):
+            m = metrics(*size)
+            for slug in self.slugs:
+                self.rig.select(slug)
+                item = self.s.selected()
+                sc = self.s.request_scene(item, m)
+                self.assertIsNotNone(sc, (slug, size))
+                bg = scene.compose(sc.a.toImage(), sc.b.toImage(), m)
+                L = self.layout_at(size)[1]
+                for rec in L.recs:
+                    if rec.kind not in TEXT_OVER_PICTURE:
+                        continue
+                    r = rec.rect.toAlignedRect().intersected(bg.rect())
+                    if rec.control:
+                        r = L.controls[rec.control].intersected(bg.rect())
+                    lum = scene.p95_luminance(bg, r)
+                    self.assertLessEqual(lum, TEXT_ON_PICTURE_MAX_L, (slug, size, rec.kind, rec.text, round(lum, 3)))
+
+    def test_4_every_control_is_at_least_44_by_44_at_1280_by_800(self):
+        for slug, state in self.every_state():
+            m, L = self.layout_at((1280, 800))
+            for key, rect in L.controls.items():
+                self.assertGreaterEqual(rect.width(), 44, (slug, state, key))
+                self.assertGreaterEqual(rect.height(), 44, (slug, state, key))
+
+    def test_5_the_set_of_font_families_is_exactly_the_two(self):
+        from blackmetal.ui import art, theme
+        from PySide6.QtGui import QFontInfo
+        base = lambda font: next(f for f in theme.FAMILIES if QFontInfo(font).family().startswith(f))
+        self.assertEqual({base_ for base_ in (next(f for f in theme.FAMILIES if k.startswith(f)) for k in art.load_fonts())},
+                         set(theme.FAMILIES))  # the five files are two families (a weight may carry its own name)
+        families = set()
+        for slug, state in self.every_state():
+            for rec in self.layout_at((1280, 800))[1].recs:
+                families.add(base(theme.role_font(rec.role, self.s.m, rec.px)))
+        from PySide6.QtWidgets import QLabel, QLineEdit
+        from blackmetal.ui.widgets import StageButton
+        for kind in (StageButton, QLabel, QLineEdit):
+            for w in self.s.findChildren(kind):
+                families.add(base(w.font()))
+        self.assertEqual(families, set(theme.FAMILIES))
+        import re
+        from blackmetal.ui.window import QSS
+        self.assertEqual(set(re.findall(r'font-family:\s*"([^"]+)"', QSS)), {"Alegreya Sans"})
+        self.assertNotRegex(QSS + Path(catalog.PACK / "blackmetal" / "ui" / "stage.py").read_text(), r"(?i)monospace|courier")
+
+    def test_6_outside_the_pictures_only_black_bone_the_accent_and_the_fault_colour(self):
+        from PySide6.QtGui import QColor
+        from blackmetal.ui import theme
+        for slug, state in (("equilibrium", "installed"), ("equilibrium", "error"), ("lenscraft", "installed")):
+            self.rig.reset()
+            self.rig.put(slug, state)
+            self.rig.select(slug)
+            img = self.rig.s.grab().toImage()
+            accent = QColor(self.s.selected().accent())
+            keep = [self.s.lay.rects.get("print_box")] if self.s.lay.rects.get("print_box") else []
+            keep += [self.s.tile_rect(i) for i in range(len(self.s.items))]
+            ramps = [(QColor(0, 0, 0), QColor(theme.BONE)), (QColor(0, 0, 0), accent),
+                     (QColor(0, 0, 0), QColor(theme.FAULT)), (QColor(0, 0, 0), self.s.ink),
+                     (QColor(theme.BONE), self.s.ink)]
+            bad = total = 0
+            for y in range(0, img.height(), 5):
+                for x in range(0, img.width(), 5):
+                    if any(r.contains(x, y) for r in keep if r is not None):
+                        continue
+                    c = img.pixelColor(x, y)
+                    total += 1
+                    if not any(_near_segment(c, a, b) <= 14 for a, b in ramps):
+                        bad += 1
+            self.assertLessEqual(bad / total, 0.005, (slug, state, bad, total))
+
+    def test_7_the_paint_is_fast_enough_for_software_rendering(self):
+        from blackmetal.ui import bench
+        self.rig.reset()
+        self.s.motion = "full"
+        r = bench.measure(self.s, APP, steps=8)
+        self.s.motion = "off"
+        self.assertGreater(r["frames"], 30)
+        self.assertLessEqual(r["p95_ms"], 8.0, r)  # dropped frames are in the bench's own report, not here: a shared machine
+
+    def test_8_an_idle_window_paints_nothing_and_a_running_game_only_its_own_corners(self):
+        from PySide6.QtCore import QRect
+        from PySide6.QtTest import QTest
+        s = self.s
+        s.motion = "full"
+        s.anim.motion = "full"
+        self.rig.settle()
+        QTest.qWait(300)  # whatever was already queued
+        s.record_paints = True
+        s.paints.clear()
+        QTest.qWait(1500)
+        self.assertEqual(s.paints, [], "idle: no paint, no timer")
+        self.assertTrue(s.anim.idle)
+        self.assertFalse(s.anim.timer.isActive())
+        self.rig.put("grid", "running")
+        self.rig.select("grid")
+        QTest.qWait(700)  # the crossfade and the lifts have ended
+        self.assertTrue(s.run_timer.isActive())
+        s.paints.clear()
+        QTest.qWait(1000)
+        i = s.index()
+        allowed = s.tile_rect(i).toAlignedRect().adjusted(-8, -8, 8, 8).united(
+            s.lay.rects["glyph"].toAlignedRect().adjusted(-8, -8, 8, 8))
+        self.assertTrue(s.paints)
+        self.assertLessEqual(len(s.paints), 12, "10 Hz or less")
+        for r in s.paints:
+            self.assertTrue(allowed.contains(r), r)
+        s.record_paints = False
+        s.motion = s.anim.motion = "off"
+        self.rig.reset()
+        self.rig.settle()
+        self.assertFalse(s.run_timer.isActive())
+
+    def test_9_reduced_motion_starts_nothing_longer_than_150_ms_and_leaves_no_timer_running(self):
+        from PySide6.QtTest import QTest
+        s = self.s
+        for motion in ("reduced", "off"):
+            s.motion = s.anim.motion = motion
+            s.anim.longest = 0
+            for slug in ("gigawatt", "grid", "spikes"):
+                s.select(slug)
+                QTest.qWait(60)
+            s.open_drawer()
+            QTest.qWait(60)
+            s.close_drawer()
+            s.set_startup_time(None)
+            s.begin_startup()
+            self.rig.put("grid", "installing")
+            self.rig.reset()
+            self.rig.settle()
+            QTest.qWait(300)
+            self.assertLessEqual(s.anim.longest, 150 if motion == "reduced" else 0, motion)
+            self.assertTrue(s.anim.idle, motion)
+            self.assertFalse(s.anim.timer.isActive(), motion)
+            self.assertFalse(s.run_timer.isActive())
+            self.assertIsNone(s.start_ms)
+        s.motion = s.anim.motion = "off"
+
+    def test_10_the_whole_window_works_from_the_keyboard(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        rig, s = self.rig, self.s
+        rig.put("grid", "update")
+        rig.select("gigawatt")
+        rig.w.activateWindow()
+        s.setFocus(Qt.FocusReason.TabFocusReason)
+        calls = []
+        c = rig.c
+        c.install = lambda slug: calls.append(("install", slug))
+        c.start = lambda slug: calls.append(("start", slug))
+        c.forget = lambda slug: calls.append(("forget", slug))
+        key = lambda k, w=None: QTest.keyClick(w or s, k)
+        focus = lambda: APP.focusWidget()
+        self.assertIs(focus(), s)
+        key(Qt.Key.Key_Right)  # in the rail: the next game
+        self.assertEqual(s.slug, "spikes")
+        key(Qt.Key.Key_End)
+        self.assertEqual(s.slug, "lenscraft")
+        key(Qt.Key.Key_Home)
+        self.assertEqual(s.slug, "gigawatt")
+        key(Qt.Key.Key_PageDown)
+        self.assertEqual(s.slug, "spikes")
+        key(Qt.Key.Key_PageUp)
+        key(Qt.Key.Key_Return)  # on a tile: its primary action
+        self.assertEqual(calls[-1], ("install", "gigawatt"))
+        key(Qt.Key.Key_Right)
+        key(Qt.Key.Key_Left)
+        key(Qt.Key.Key_Up)  # to the actions row: the primary
+        self.assertIs(focus(), s.buttons["primary"])
+        key(Qt.Key.Key_Space, focus())
+        self.assertEqual(calls[-1], ("install", "gigawatt"))
+        key(Qt.Key.Key_Up, focus())  # the top bar
+        self.assertIs(focus(), s.buttons["add"])
+        key(Qt.Key.Key_Right, focus())
+        self.assertIs(focus(), s.buttons["check"])
+        key(Qt.Key.Key_Down, focus())
+        self.assertIs(focus(), s.buttons["primary"])
+        key(Qt.Key.Key_Down, focus())  # back to the rail
+        self.assertIs(focus(), s)
+        for _ in range(3):  # Tab walks every control and never loses focus
+            seen = set()
+            for _ in range(12):
+                key(Qt.Key.Key_Tab, focus())
+                self.assertIsNotNone(focus())
+                seen.add(focus())
+            reachable = {b for b in s.buttons.values() if b.isVisible() and b.isEnabled()} | {s}
+            self.assertEqual(seen, reachable)
+            break
+        rig.select("grid")  # an update is offered: Play, Update, Open folder, More, all by keys
+        s.buttons["update"].setFocus(Qt.FocusReason.TabFocusReason)
+        key(Qt.Key.Key_Return, focus())
+        self.assertEqual(calls[-1], ("install", "grid"))
+        s.buttons["primary"].setFocus(Qt.FocusReason.TabFocusReason)
+        key(Qt.Key.Key_Return, focus())
+        self.assertEqual(calls[-1], ("start", "grid"))
+        # the More menu opens on its first item, from the keyboard, and picks without a pointer
+        rig.reset()
+        rig.put("equilibrium", "missing")
+        rig.select("equilibrium")
+        s.setFocus(Qt.FocusReason.TabFocusReason)
+        key(Qt.Key.Key_Menu)
+        self.assertIsNotNone(s.menu)
+        self.assertEqual(s.menu.activeAction().text(), "Forget this game (files stay)")
+        s.menu.actions()[0].trigger()
+        self.assertEqual(calls[-1], ("forget", "equilibrium"))
+        s.menu.close()
+        rig.w.activateWindow()  # the offscreen platform does not hand activation back after a popup
+        APP.processEvents()
+        # the drawer: Esc closes it and focus comes back
+        s.setFocus(Qt.FocusReason.TabFocusReason)
+        s.buttons["add"].setFocus(Qt.FocusReason.TabFocusReason)
+        key(Qt.Key.Key_Return, focus())
+        self.assertTrue(s.drawer.isVisible())
+        self.assertIsNotNone(focus())
+        for _ in range(7):
+            key(Qt.Key.Key_Tab, focus())
+            self.assertIsNotNone(focus())
+            self.assertTrue(s.drawer.isAncestorOf(focus()), focus())
+        key(Qt.Key.Key_Escape, focus())
+        QTest.qWait(50)
+        self.assertFalse(s.drawer.isVisible())
+        self.assertIsNotNone(focus())
+
+    def test_11_nothing_shown_is_an_exception_a_traceback_or_a_note_in_a_packed_build(self):
+        import re
+        from blackmetal.ui.layout import compute_layout
+        from blackmetal.ui.theme import metrics
+        m = metrics(1280, 800)
+        for slug, state in self.every_state():
+            for rec in compute_layout(m, self.s.content(m)).recs:
+                self.assertNotRegex(rec.text, r"Error|Exception|Traceback|HTTP|Errno|\bNone\b|0x[0-9a-f]+", (slug, rec.text))
+            self.assertFalse([r for r in compute_layout(m, self.s.content(m)).recs if r.kind == "note"])
+        self.rig.reset()
+        self.rig.c.notice = "HTTP 404, https://example.invalid/games.json"
+        self.rig.select("grid")
+        recs = compute_layout(m, self.s.content(m)).recs
+        self.assertTrue([r for r in recs if r.kind == "notice"])
+        for rec in recs:
+            self.assertNotRegex(rec.text, r"HTTP|404|https?://", rec.text)
+        # in a source checkout the note is one dim line
+        self.s.source_checkout = True
+        self.rig.reset()
+        self.rig.select("grid")
+        notes = [r for r in compute_layout(m, self.s.content(m)).recs if r.kind == "note"]
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0].color, "ash")
+        self.s.source_checkout = False
+
+    # -- what the window does ---------------------------------------------------------------------------
+    def test_the_first_hero_is_the_games_own_art_by_the_kind_of_art_it_has(self):
+        modes = {slug: self.s.art_of[slug][0] for slug in self.slugs}
+        self.assertEqual(modes, {"gigawatt": "bleed", "grid": "bleed", "circuits": "bleed", "spikes": "print",
+                                 "loadpath": "print", "equilibrium": "print", "lenscraft": "print"})
+        sc = self.s.request_scene(self.s.items[0])
+        self.assertEqual(sc.mode, "bleed")
+        self.rig.select("spikes")
+        sc = self.s.request_scene(self.s.selected())
+        self.assertEqual(sc.mode, "print")
+        self.assertIsNotNone(sc.print)
+        # a game with nothing to show is the generated plate, and the plate is the same each time
+        from blackmetal.ui import scene
+        from blackmetal.ui.theme import metrics
+        m = metrics(1280, 800)
+        a = scene.plate_layer("none", "NONE", "#5cb85c", m)
+        b = scene.plate_layer("none", "NONE", "#5cb85c", m)
+        c_ = scene.plate_layer("other", "NONE", "#5cb85c", m)
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, c_)
+        self.assertEqual(scene.seed_of("grid"), scene.seed_of("grid"))
+
+    def test_the_scrim_follows_how_bright_the_picture_is(self):
+        from blackmetal.ui import scene
+        self.assertAlmostEqual(scene.scrim_strength(0.0), 0.45)
+        self.assertAlmostEqual(scene.scrim_strength(0.06), 0.45)
+        self.assertGreater(scene.scrim_strength(0.5), 0.85)
+        self.assertAlmostEqual(scene.scrim_strength(1.0), 0.92)
+
+    def test_the_selected_tile_is_always_fully_in_view_with_context(self):
+        from blackmetal.ui.layout import rail_scroll
+        from blackmetal.ui.theme import metrics
+        m = metrics(1280, 800)
+        pitch = m.tile[0] + m.gap
+        for n in (8, 12):
+            for sel in range(n - 1):
+                x = rail_scroll(m, n, sel, 0)
+                for i in {max(0, sel - 1), sel, min(n - 1, sel + 1)}:
+                    left = m.margin + i * pitch - x
+                    self.assertGreaterEqual(left, m.margin - 1, (n, sel, i))
+                    self.assertLessEqual(left + m.tile[0], m.w - m.margin + 1, (n, sel, i))
+        self.assertEqual(rail_scroll(metrics(1920, 1080), 8, 3, 0), 0)  # all of them fit
+
+    def test_a_click_selects_a_double_click_acts_and_the_wheel_steps(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        rig, s = self.rig, self.s
+        calls = []
+        rig.c.install = lambda slug: calls.append(slug)
+        rig.select("gigawatt")
+        target = s.tile_rect(2).center().toPoint()
+        QTest.mouseClick(s, Qt.MouseButton.LeftButton, pos=target)
+        self.assertEqual(s.slug, s.items[2].slug)
+        QTest.mouseDClick(s, Qt.MouseButton.LeftButton, pos=s.tile_rect(s.index()).center().toPoint())
+        self.assertEqual(calls, [s.items[2].slug])
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QWheelEvent
+        def wheel(dy):
+            pos = QPointF(s.tile_rect(s.index()).center())
+            s.wheelEvent(QWheelEvent(pos, s.mapToGlobal(pos), QPoint(0, 0), QPoint(0, dy), Qt.MouseButton.NoButton,
+                                     Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+        before = s.index()
+        wheel(-120)
+        self.assertEqual(s.index(), before + 1)
+        wheel(120)
+        self.assertEqual(s.index(), before)
+
+    def test_the_selection_changes_the_ink_and_the_liner(self):
+        from blackmetal.ui.theme import accent_ink
+        self.rig.select("grid")
+        self.assertEqual(self.s.ink.name(), accent_ink("#f2b705").name())
+        self.assertEqual(self.s.content().title, "GRID")
+        self.rig.select("spikes")
+        self.assertEqual(self.s.ink.name(), "#3e93bd")
+        self.assertEqual(self.s.content().kicker, "Neuroscience")
+
+    def test_a_crossfade_retargets_instead_of_stacking(self):
+        s = self.s
+        s.motion = s.anim.motion = "full"
+        t = [50.0]
+        s.anim.clock = lambda: t[0]
+        s.select("grid")
+        t[0] += 0.1
+        s.anim.tick(t[0])
+        s.select("spikes")  # inside 200 ms: no fade of the text, the picture retargets
+        self.assertEqual((s.liner_mix, s.liner_rise), (1.0, 0.0))
+        t[0] += 0.5
+        s.anim.tick(t[0])
+        self.assertEqual(s.blend, 1.0)
+        self.assertIsNone(s.prev)
+        import time
+        s.anim.clock = time.monotonic
+        s.motion = s.anim.motion = "off"
+
+    def test_install_progress_follows_the_fraction_and_the_buttons_follow_the_state(self):
+        rig, s = self.rig, self.s
+        rig.put("gigawatt", "installing")
+        rig.select("gigawatt")
+        b = s.buttons["primary"]
+        self.assertEqual((b.kind, b.text(), b.fraction), ("track", "Downloading 42%", 0.42))
+        self.assertEqual([k for k in ("update", "log", "folder", "more") if s.buttons[k].isVisible()], [])
+        rig.c.busy["gigawatt"] = [1.0, "Installing"]
+        rig.settle()
+        self.assertEqual((b.text(), b.fraction), ("Unpacking", None))
+        rig.reset()
+        rig.put("gigawatt", "update")
+        rig.settle()
+        self.assertEqual((b.kind, b.text(), s.buttons["update"].isVisible(), s.buttons["update"].kind), ("fill", "Play", True, "outline"))
+        rig.reset()
+        rig.put("gigawatt", "running")
+        rig.settle()
+        self.assertEqual((b.text(), b.kind), ("Stop", "outline"))
+
+    def test_the_narrow_window_moves_log_and_open_folder_into_more(self):
+        from blackmetal.ui.layout import buttons_for, more_items
+        from blackmetal.ui.model import view_for
+        self.rig.put("grid", "installed")
+        item = self.rig.c.item("grid")
+        view = view_for(item, TARGET, log_exists=True)
+        self.assertEqual([k for k, _, _ in buttons_for(view, False)], ["primary", "log", "folder", "more"])
+        self.assertEqual([k for k, _, _ in buttons_for(view, True)], ["primary", "more"])
+        self.assertEqual([k for k, _ in more_items(view, True)], ["log", "folder", "uninstall"])
+        running = view_for(item, TARGET, running=True, log_exists=True)
+        self.assertEqual([k for k, _, _ in buttons_for(running, True)], ["primary", "more"])
+
+    def test_the_catalogue_notice_is_calm_and_keeps_its_reason_in_the_tooltip(self):
+        rig, s = self.rig, self.s
+        rig.c.notice = "HTTP 404, https://example.invalid/games.json"
+        rig.settle()
+        L = s.lay
+        notice = next(r for r in L.recs if r.kind == "notice")
+        self.assertEqual(notice.text, "Catalogue not reached. Showing the games on this computer.")
+        self.assertEqual(notice.color, "ash")
+        self.assertTrue(s.buttons["try"].isVisible())
+        self.assertEqual(s.buttons["try"].text(), "Try again")
+        for rec in L.recs:
+            self.assertNotEqual(rec.color, "fault")
+        rig.c.notice = None
+        rig.settle()
+        self.assertFalse(s.buttons["try"].isVisible())
+
+    def test_the_check_for_updates_button_says_so_while_it_works(self):
+        rig, s = self.rig, self.s
+        started = []
+        rig.c.refresh = lambda: (setattr(rig.c, "checking", True), started.append(1))
+        s.buttons["check"].click()
+        self.assertEqual(started, [1])
+        self.assertTrue(s.buttons["check"].text().startswith("Checking"))
+        s.buttons["check"].click()  # a second click while it works does nothing
+        self.assertEqual(started, [1])
+        rig.c.checking = False
+        s.on_checked(True, "")
+        self.assertEqual(s.content().notice, "Up to date")
+        self.assertEqual(s.buttons["check"].text(), "Check for updates")
+        s.clear_flash()
+        self.assertEqual(s.content().notice, "")
+
+    def test_the_empty_library_shows_the_wordmark_and_two_ways_forward(self):
+        rig, s = self.rig, self.s
+        rig.c.catalogue = []
+        rig.settle()
+        self.assertTrue(s.content_.empty)
+        self.assertEqual([r.text for r in s.lay.recs if r.kind in ("heading", "body")][0], "No games yet.")
+        self.assertTrue(s.buttons["check"].isVisible() and s.buttons["add"].isVisible())
+        self.assertEqual(s.buttons["check"].kind, "bone")
+        self.assertFalse(s.buttons["primary"].isVisible())
+        img = s.grab().toImage()
+        self.assertGreater(img.width(), 0)
+
+    def test_add_game_in_the_drawer_fills_in_the_name_and_the_command_from_the_folder(self):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         write(folder / "run.sh", "#!/bin/sh\n")
-        dialog = AddGameDialog(None, str(folder))
-        self.assertEqual(dialog.values()[:2], (str(folder), folder.name))
-        self.assertEqual(dialog.values()[2], ["run.sh"])
-        dialog.command.setText('bin/game --save "my save"')
-        self.assertEqual(dialog.values()[2], ["bin/game", "--save", "my save"])
+        s = self.s
+        s.open_drawer()
+        d = s.drawer
+        self.assertFalse(d.add.isEnabled(), "nothing to add yet")
+        d.reset(str(folder))
+        self.assertEqual(d.values()[:2], (str(folder), folder.name))
+        self.assertEqual(d.values()[2], ["run.sh"])
+        self.assertTrue(d.add.isEnabled())
+        d.command.setText('bin/game --save "my save"')
+        self.assertEqual(d.values()[2], ["bin/game", "--save", "my save"])
+        d.command.setText("run.sh")
+        d.add.click()
+        self.assertIn(folder.name, [i.title() for i in s.items])
+        record = next(r for r in self.rig.c.library.records.values() if r.dir == str(folder.resolve()))
+        self.assertEqual(record.kind, "manual")
+        s.set_drawer(0.0)
+        s.drawer_closed()
+
+    def test_more_offers_uninstall_for_a_download_and_forget_for_a_folder(self):
+        rig, s = self.rig, self.s
+        calls = []
+        rig.c.uninstall = lambda slug: calls.append(("uninstall", slug))
+        rig.c.forget = lambda slug: calls.append(("forget", slug))
+        rig.put("grid", "installed")
+        rig.select("grid")
+        s.confirm = lambda text: False
+        s.more_chosen("uninstall")
+        self.assertEqual(calls, [], "asked first")
+        s.confirm = lambda text: True
+        s.more_chosen("uninstall")
+        self.assertEqual(calls, [("uninstall", "grid")])
+        s.open_more()
+        self.assertEqual([a.text() for a in s.menu.actions()], ["Uninstall"])
+        s.menu.close()
+        rig.reset()
+        rig.put("grid", "missing")
+        s.open_more()
+        self.assertEqual([a.text() for a in s.menu.actions()], ["Forget this game (files stay)"])
+        s.menu.close()
+
+    def test_locate_folder_points_a_game_at_its_new_folder(self):
+        rig, s = self.rig, self.s
+        rig.put("grid", "missing")
+        rig.select("grid")
+        self.assertEqual(s.buttons["primary"].text(), "Locate folder")
+        found = self.dir / "found"
+        write(found / "run.sh", "x")
+        import blackmetal.ui.stage as stage_module
+        original = stage_module.QFileDialog.getExistingDirectory
+        stage_module.QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: str(found))
+        self.addCleanup(setattr, stage_module.QFileDialog, "getExistingDirectory", original)
+        s.buttons["primary"].click()
+        rig.settle()
+        self.assertEqual(rig.c.library.records["grid"].dir, str(found.resolve()))
+        self.assertEqual(s.buttons["primary"].text(), "Play")
+
+    def test_play_stop_and_install_reach_the_controller(self):
+        rig, s = self.rig, self.s
+        calls = []
+        rig.c.install = lambda slug: calls.append(("install", slug))
+        rig.c.start = lambda slug: calls.append(("start", slug))
+        rig.c.stop = lambda slug: calls.append(("stop", slug))
+        rig.select("gigawatt")
+        s.buttons["primary"].click()
+        rig.put("gigawatt", "installed")
+        s.buttons["primary"].click()
+        rig.reset()
+        rig.put("gigawatt", "running")
+        s.buttons["primary"].click()
+        self.assertEqual(calls, [("install", "gigawatt"), ("start", "gigawatt"), ("stop", "gigawatt")])
+        rig.reset()
+        rig.put("gigawatt", "installing")
+        n = len(calls)
+        s.buttons["primary"].click()
+        self.assertEqual(len(calls), n, "a click while it downloads does nothing")
+
+    def test_start_up_runs_1150_ms_and_any_key_ends_it(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from blackmetal.ui.stage import startup_phase
+        a, b, c = startup_phase(0), startup_phase(900), startup_phase(1150)
+        self.assertEqual((a["reveal"], a["move"], a["hero"], a["rail"]), (0.0, 0.0, 0.0, 0.0))
+        self.assertEqual(startup_phase(520)["reveal"], 1.0)
+        self.assertEqual(startup_phase(700)["move"], 0.0)
+        self.assertTrue(0 < b["move"] < 1 and 0 < b["hero"] < 1)
+        self.assertEqual((c["move"], c["hero"], c["rail"], c["liner"]), (1.0, 1.0, 1.0, [1.0] * 5))
+        self.assertLess(startup_phase(1000)["liner"][4], startup_phase(1000)["liner"][0])  # the bottom line comes last
+        s = self.s
+        s.motion = s.anim.motion = "full"
+        s.pending_startup = True
+        s.begin_startup()
+        self.assertIsNotNone(s.start_ms)
+        QTest.keyClick(s, Qt.Key.Key_Escape)
+        self.assertIsNone(s.start_ms)
+        self.assertEqual(s.line_alpha, [1.0] * 5)
+        s.motion = s.anim.motion = "off"
+
+    def test_the_pointer_moves_the_picture_a_little_and_the_timer_stops(self):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtCore import QEvent, Qt
+        s = self.s
+        s.motion = s.anim.motion = "full"
+        pos = QPointF(10, 10)
+        s.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, pos, s.mapToGlobal(pos), Qt.MouseButton.NoButton,
+                                     Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+        self.assertAlmostEqual(s.parallax_target[0], 12 * (1 - 2 * 10 / 1280) , delta=0.2)
+        self.assertLessEqual(abs(s.parallax_target[0]), 12)
+        self.assertLessEqual(abs(s.parallax_target[1]), 8)
+        for _ in range(200):
+            s.anim.tick()
+        self.assertTrue(s.anim.idle)
+        self.assertEqual(s.parallax, s.parallax_target)
+        s.parallax_target = [0.0, 0.0]
+        s.parallax = [0.0, 0.0]
+        s.motion = s.anim.motion = "off"
+        self.assertFalse(s.parallax_on())
+
+    def test_a_huge_window_turns_the_parallax_off(self):
+        s = self.s
+        s.motion = "full"
+        self.assertTrue(s.parallax_on())
+        s.resize(3840, 2160)
+        self.assertFalse(s.parallax_on())
+        s.resize(1280, 800)
+        s.low_rate = True
+        self.assertFalse(s.parallax_on())
+        s.low_rate = False
+        s.motion = "off"
+
+
+def QWidget_():
+    from PySide6.QtWidgets import QWidget
+    return QWidget
+
+
+def _near_segment(c, a, b):
+    """How far, in RGB, the colour `c` is from the straight line between colours a and b."""
+    p = (c.red(), c.green(), c.blue())
+    u, v = (a.red(), a.green(), a.blue()), (b.red(), b.green(), b.blue())
+    d = [v[i] - u[i] for i in range(3)]
+    n = sum(x * x for x in d) or 1
+    t = max(0.0, min(1.0, sum((p[i] - u[i]) * d[i] for i in range(3)) / n))
+    return sum((p[i] - (u[i] + t * d[i])) ** 2 for i in range(3)) ** 0.5
 
 
 class NameTest(unittest.TestCase):

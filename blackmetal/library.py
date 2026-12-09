@@ -142,41 +142,6 @@ def status(item, target=None):
     return "update" if item.needs_update(target) else "ready"
 
 
-def state_line(item, target=None, running=False, busy=""):
-    """The tile's one line of fact: (text, emphasised). `busy` is what is being done to it."""
-    build = item.game.build(target) if item.game else None
-    installed = item.installed_version()
-    where = status(item, target)
-    if busy:
-        return busy, True
-    detail = ""
-    if where == "update":
-        detail = f"v{build.version} (v{installed} installed)"
-    elif installed:
-        detail = f"v{installed}"
-    elif build:
-        detail = f"v{build.version}"
-    elif item.game and item.game.path and not item.record:
-        detail = Path(item.game.path).name
-    if running:
-        word = "\u25cf Running"
-    elif where == "install":
-        word = "Folder missing" if item.record else "Not installed"
-    elif where == "unavailable":
-        word = f"Not released for {target or _platform.target()}"
-        detail = ""
-    elif where == "missing":
-        word = "Folder missing"
-        detail = item.dir()
-    elif where == "update":
-        word = "Update available"
-    elif item.record and item.record.kind == "manual":
-        word = "Added by hand"
-    else:
-        word = "Installed" if item.record else "In its own folder"
-    return (f"{word} \u00b7 {detail}" if detail else word), running
-
-
 def _isdir(path):
     return bool(path) and Path(path).is_dir()
 

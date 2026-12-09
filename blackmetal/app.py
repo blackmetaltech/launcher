@@ -72,8 +72,7 @@ class Controller(QObject):
         self.notice = None  # why the published catalogue was not reached, or None
         self.checking = False
         self.settings = Settings(self.home)
-        self.timer = QTimer(self, interval=250, timeout=self._poll)
-        self.timer.start()
+        self.timer = QTimer(self, interval=250, timeout=self._poll)  # runs only while a game does
         self.progress.connect(self.set_progress)
         self.checked.connect(self._checked)
 
@@ -319,6 +318,7 @@ class Controller(QObject):
         try:
             self.processes[slug] = process.launch(command, item.dir(), self.log_of(slug))
             self.settings.set("played", {**self.played(), slug: time.time()})
+            self.timer.start()
         except OSError as e:
             self.fail(slug, "start", e)
         self.changed.emit()
@@ -340,6 +340,8 @@ class Controller(QObject):
         ended = [slug for slug, proc in self.processes.items() if not proc.running()]
         for slug in ended:
             del self.processes[slug]
+        if not self.processes:
+            self.timer.stop()
         if ended:
             self.changed.emit()
 
