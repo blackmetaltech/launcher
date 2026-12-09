@@ -126,9 +126,11 @@ def liner_region(m):
     return QRect(0, round(m.h * 0.30), min(m.w, m.margin + m.column + m.px(24)), round(m.h * 0.40))
 
 
-def plate_layer(slug, title, accent, m, dpr=1.0):
-    """The generated plate: black, two accent glows, a woodcut hatch, the title running off the
-    right edge. The same slug gives the same plate, every time. Text: GUI thread only."""
+def plate_layer(slug, title, accent, m, dpr=1.0, ghost=True):
+    """The generated plate: black, two accent glows, a woodcut hatch and, with `ghost`, the title running
+    off the right edge. The ghost is only for a game with no picture at all: behind a framed print or
+    under a loading picture it would show as a stray fragment of a letter. The same slug gives the same
+    plate, every time. Text: GUI thread only."""
     w, h, s = m.w, m.h, m.s
     out = canvas(w, h, dpr, "#000000")
     p = painter(out)
@@ -141,10 +143,11 @@ def plate_layer(slug, title, accent, m, dpr=1.0):
     g.setColorAt(1, rgba(accent, 0.0))
     p.fillRect(0, 0, w, h, g)
     _hatch(p, slug, m)
-    font = theme.font(theme.DISPLAY_FONT, 0.42 * h, 600, 0.02)
-    p.setFont(font)
-    p.setPen(rgba(accent, 0.16))
-    p.drawText(QPointF(w * 0.44, h * 0.58), title.upper())
+    if ghost:
+        font = theme.font(theme.DISPLAY_FONT, 0.42 * h, 600, 0.02)
+        p.setFont(font)
+        p.setPen(rgba(accent, 0.16))
+        p.drawText(QPointF(w * 0.44, h * 0.58), title.upper())
     p.end()
     return out
 
@@ -347,19 +350,21 @@ class Art(QObject):
             self.plates[key] = QPixmap.fromImage(thumb_plate(slug, title, accent, w, h, dpr))
         return self.plates[key]
 
-    def plate_scene(self, slug, title, accent, m, dpr=1.0, build=True):
-        """The generated plate with its scrims: what shows while a picture loads, and for a game with
-        none. Built in the background like the rest; None until it is there."""
-        key = ("plate", slug, title, accent, m.w, m.h, dpr)
+    def plate_scene(self, slug, title, accent, m, dpr=1.0, build=True, ghost=False):
+        """The generated plate with its scrims: what shows while a picture loads, behind a framed print,
+        and for a game with none (`ghost`: with its title lightly on it). Built in the background like the
+        rest; None until it is there."""
+        key = ("plate", slug, title, accent, m.w, m.h, dpr, ghost)
         if key not in self.scenes and key not in self.pending and build:
-            self._run(key, lambda: self._build_plate(slug, title, accent, m, dpr))
+            self._run(key, lambda: self._build_plate(slug, title, accent, m, dpr, ghost))
         return self.scenes.get(key)
 
     def scene(self, slug, title, accent, mode, path, focus, m, dpr=1.0, top=()):
         """The scene for this game at this window size, or None when not even its plate is there yet.
         A picture still being built shows as the plate (`ready` is emitted when it is there)."""
-        plate = self.plate_scene(slug, title, accent, m, dpr)
-        if mode == "plate" or not path:
+        bare = mode == "plate" or not path
+        plate = self.plate_scene(slug, title, accent, m, dpr, ghost=bare)
+        if bare:
             return plate
         key = (mode, slug, path, tuple(focus), accent, m.w, m.h, dpr)
         if key not in self.scenes and key not in self.pending:
@@ -375,13 +380,13 @@ class Art(QObject):
 
     def warm(self, slug, title, accent, mode, path, focus, m, dpr=1.0, top=()):
         """Start building what is likely to be wanted next, without waiting for it."""
-        self.plate_scene(slug, title, accent, m, dpr)
+        self.plate_scene(slug, title, accent, m, dpr, ghost=mode == "plate" or not path)
         key = (mode, slug, path, tuple(focus), accent, m.w, m.h, dpr)
         if mode != "plate" and path and key not in self.scenes and key not in self.pending:
             self._run(key, lambda: self._build(mode, path, focus, accent, m, dpr, top))
 
-    def _build_plate(self, slug, title, accent, m, dpr):
-        img = plate_layer(slug, title, accent, m, dpr)
+    def _build_plate(self, slug, title, accent, m, dpr, ghost):
+        img = plate_layer(slug, title, accent, m, dpr, ghost)
         l95 = p95_luminance(img, liner_region(m))
         return {"mode": "plate", "a": img, "b": scrim_layer(m, accent, scrim_strength(l95), dpr), "l95": l95}
 

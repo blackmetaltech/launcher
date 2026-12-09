@@ -7,7 +7,7 @@ from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFontMetricsF, QImage, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetricsF, QImage, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QToolTip, QWidget
 
@@ -689,22 +689,42 @@ class Stage(QWidget):
         return r.translated(0, self.rail_dy)
 
     def paint_rail(self, p):
+        """The tiles and their titles run off both window edges and fade out over the outer part of the
+        side margin (drawn in a band of their own, then faded); a title that is not whole is not drawn."""
         m, L = self.m, self.lay
         ra = self.rail_alpha
         dx = L.scroll - self.scroll
-        p.save()
-        p.setClipRect(QRectF(m.margin - 2, 0, m.w - m.margin + 2, m.h))  # a tile scrolled off the left is gone; the right one peeks
-        p.setOpacity(ra)
+        top = max(0, round(L.rects["tile_top"] - LIFT * m.s - 8))
+        dpr = self.dpr
+        band = QImage(round(m.w * dpr), round((m.h - top) * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+        band.setDevicePixelRatio(dpr)
+        band.fill(Qt.GlobalColor.transparent)
+        b = QPainter(band)
+        b.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        b.translate(0, -top)
+        b.setOpacity(ra)
         for i, item in enumerate(self.items):
-            self.paint_tile(p, i, item, ra)
-        self.paint_add_tile(p, len(self.items), ra)
-        p.setOpacity(1.0)
-        recs = [r for r in L.recs if r.group == "rail"]
-        for rec in recs:
-            if rec.control:
-                continue
-            self.paint_recs(p, [rec], ra, self.rail_dy, dx if rec.kind in ("rail", "rail_peek") else 0.0)
-        p.restore()
+            self.paint_tile(b, i, item, ra)
+        self.paint_add_tile(b, len(self.items), ra)
+        b.setOpacity(1.0)
+        for rec in L.recs:
+            if rec.group == "rail" and rec.kind in ("rail", "rail_peek"):
+                a = lay.rail_title_alpha(m, rec.rect.translated(dx, 0))
+                if a > 0:
+                    self.paint_recs(b, [rec], ra * a, self.rail_dy, dx)
+        lo, hi = lay.rail_band(m)
+        b.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+        fade = QLinearGradient(0, 0, m.w, 0)
+        fade.setColorAt(0.0, QColor(0, 0, 0, 0))
+        fade.setColorAt(lo / m.w, QColor(0, 0, 0, 255))
+        fade.setColorAt(hi / m.w, QColor(0, 0, 0, 255))
+        fade.setColorAt(1.0, QColor(0, 0, 0, 0))
+        b.fillRect(QRectF(0, top, m.w, m.h - top), fade)
+        b.end()
+        p.drawImage(QPointF(0, top), band)
+        for rec in L.recs:  # the header and the notice stand still
+            if rec.group == "rail" and rec.kind not in ("rail", "rail_peek") and not rec.control:
+                self.paint_recs(p, [rec], ra, self.rail_dy)
         hl = L.rects.get("hairline")
         if hl:
             p.fillRect(hl.translated(0, self.rail_dy), rgba(BONE, 0.18 * ra))

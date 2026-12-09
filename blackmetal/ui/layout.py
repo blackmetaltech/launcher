@@ -63,11 +63,27 @@ class Layout:
         return [r for r in self.recs if r.kind != "rail_peek"]
 
 
+def rail_band(m):
+    """Where rail titles may stand: the rail bleeds to both window edges and fades over the outer 60 % of
+    the side margin, so a title must lie inside what is left."""
+    return 0.6 * m.margin, m.w - 0.6 * m.margin
+
+
+def rail_title_alpha(m, rect):
+    """1 for a rail title wholly inside the band, 0 for one that is not (never a clipped word), and a short
+    ramp between so that a title sliding past the edge fades instead of popping."""
+    lo, hi = rail_band(m)
+    return max(0.0, min(1.0, min(rect.left() - lo, hi - rect.right()) / 8))
+
+
 def rail_scroll(m, n_items, selected, current=0.0):
     """The rail's offset that shows the selected tile whole with a tile of context either side (the
-    one past the edge is cut off, which says there is more)."""
+    one past the edge is cut off, which says there is more). The last of `n_items` is the Add game tile:
+    when all the games before it fit in the window the rail stays where it is."""
     pitch = m.tile[0] + m.gap
     total = 2 * m.margin + n_items * pitch - m.gap
+    if m.margin + (n_items - 1) * pitch - m.gap <= m.w - m.margin // 2:
+        return 0.0
     if total <= m.w:
         return 0.0
     first, last = max(0, selected - 1), min(n_items - 1, selected + 1)
@@ -140,7 +156,7 @@ def compute_layout(m, c):
     for i, (slug, title) in enumerate(c.tiles + (("", "Add game"),)):
         r = L.tiles[i]
         rect = QRectF(r.x(), tile_top + th + px(8), tw, title_h)
-        kind = "rail" if rect.left() >= 0 and rect.right() <= W else "rail_peek"
+        kind = "rail" if rail_title_alpha(m, rect) >= 1.0 else "rail_peek"
         text = fr.elidedText(title, Qt.TextElideMode.ElideRight, tw)
         _rec(L, kind, text, rect, "rail_selected" if i == c.selected else "rail", m.tx(15),
              "bone" if i == c.selected else "ash", "rail")

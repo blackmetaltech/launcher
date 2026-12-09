@@ -1244,6 +1244,22 @@ class StageTest(unittest.TestCase):
         self.assertNotEqual(a, c_)
         self.assertEqual(scene.seed_of("grid"), scene.seed_of("grid"))
 
+    def test_the_plate_title_is_only_for_a_game_with_no_picture(self):
+        from blackmetal.ui import scene
+        from blackmetal.ui.theme import metrics
+        m = metrics(1280, 800)
+        bare = scene.plate_layer("none", "NONE", "#5cb85c", m, ghost=True)
+        quiet = scene.plate_layer("none", "NONE", "#5cb85c", m, ghost=False)
+        self.assertNotEqual(bare, quiet)
+        art = self.s.art
+        by = {i.slug: i for i in self.s.items}
+        self.assertTrue(art.plate_scene("x", "X", "#5cb85c", m, 1.0, ghost=True) is not
+                        art.plate_scene("x", "X", "#5cb85c", m, 1.0, ghost=False))
+        # a printed cover (SPIKE) stands on the quiet plate, a game with no art at all gets the ghost
+        self.rig.select("spikes")
+        quiet_key = ("plate", "spikes", "SPIKE", by["spikes"].accent(), m.w, m.h, 1.0, False)
+        self.assertIn(quiet_key, art.scenes)
+
     def test_the_scrim_follows_how_bright_the_picture_is(self):
         from blackmetal.ui import scene
         self.assertAlmostEqual(scene.scrim_strength(0.0), 0.45)
@@ -1354,6 +1370,41 @@ class StageTest(unittest.TestCase):
                     self.assertGreaterEqual(left, m.margin - 1, (n, sel, i))
                     self.assertLessEqual(left + m.tile[0], m.w - m.margin + 1, (n, sel, i))
         self.assertEqual(rail_scroll(metrics(1920, 1080), 8, 3, 0), 0)  # all of them fit
+
+    def test_the_rail_does_not_scroll_at_1920_when_all_seven_games_fit(self):
+        from blackmetal.ui.layout import rail_scroll
+        from blackmetal.ui.theme import metrics
+        m = metrics(1920, 1080)
+        for sel in range(7):
+            self.assertEqual(rail_scroll(m, 8, sel, 0), 0, sel)
+            self.assertEqual(rail_scroll(m, 8, sel, 400.0), 0, sel)  # not even from a scrolled rail
+        self.assertGreater(rail_scroll(metrics(1280, 800), 8, 6, 0), 0)  # narrower windows still do
+
+    def test_a_rail_title_is_never_clipped_at_rest_or_while_scrolling(self):
+        from blackmetal.ui.layout import rail_band, rail_title_alpha
+        from blackmetal.ui.theme import metrics
+        for size in SIZES:
+            m = metrics(*size)
+            lo, hi = rail_band(m)
+            self.assertAlmostEqual(lo, 0.6 * m.margin)
+            self.assertAlmostEqual(hi, m.w - 0.6 * m.margin)
+            from PySide6.QtCore import QRectF
+            tw = m.tile[0]
+            self.assertEqual(rail_title_alpha(m, QRectF(m.margin, 0, tw, 20)), 1.0)
+            self.assertEqual(rail_title_alpha(m, QRectF(m.w - m.margin - tw, 0, tw, 20)), 1.0)
+            self.assertEqual(rail_title_alpha(m, QRectF(-tw + 30, 0, tw, 20)), 0.0)  # a sliver of its tile on screen
+            self.assertEqual(rail_title_alpha(m, QRectF(m.w - 40, 0, tw, 20)), 0.0)
+            self.assertEqual(rail_title_alpha(m, QRectF(lo - 1, 0, tw, 20)), 0.0)
+            mid = rail_title_alpha(m, QRectF(lo + 6, 0, tw, 20))
+            self.assertTrue(0.0 < mid < 1.0, mid)
+        for slug, state in self.every_state():
+            for size in SIZES:
+                m, L = self.layout_at(size)
+                lo, hi = rail_band(m)
+                for rec in L.recs:
+                    if rec.kind == "rail":
+                        self.assertGreaterEqual(rec.rect.left(), lo - 0.01, (slug, size, rec.text))
+                        self.assertLessEqual(rec.rect.right(), hi + 0.01, (slug, size, rec.text))
 
     def test_a_click_selects_a_double_click_acts_and_the_wheel_steps(self):
         from PySide6.QtCore import QPoint, Qt
