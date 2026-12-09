@@ -10,7 +10,7 @@ and run it; Python and Qt are inside it, nothing has to be installed.
 
 | System | File |
 |---|---|
-| Windows, Intel or ARM | `blackmetal-launcher-windows-x86_64.zip`: unzip anywhere, run `blackmetal-launcher.exe` |
+| Windows, Intel or ARM | `blackmetal-launcher-windows-x86_64.zip`: unzip anywhere, run `blackmetal-launcher\blackmetal-launcher.exe` |
 | macOS, Apple silicon | `blackmetal-launcher-macos-arm64.zip`: unzip, drag to Applications |
 | macOS, Intel | `blackmetal-launcher-macos-x86_64.zip` |
 | Linux, Intel and AMD | `blackmetal-launcher-linux-x86_64.tar.gz`: unpack, run `blackmetal-launcher/blackmetal-launcher` |
@@ -156,7 +156,9 @@ python3 launcher.py --register            rewrite the OS menu entries
 
 `./pack.sh <system>-<arch>` packs the launcher with PyInstaller into `dist/` (`pip install
 pyinstaller` first). GitHub Actions does this for all five targets on every push
-(`.github/workflows/build.yml`) and publishes them as a release when a `v*` tag is pushed.
+(`.github/workflows/build.yml`). A `v*` tag publishes the archives that were built, with a
+`SHA256SUMS` file, as a release, even when one build failed; "Re-run failed jobs" on that run
+builds the missing archive and adds it to the same release.
 
 ## Where it keeps its files
 
