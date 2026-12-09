@@ -297,7 +297,8 @@ class Controller(QObject):
             self.home.mkdir(parents=True, exist_ok=True)
             text = json.dumps({"schema": catalog.SCHEMA, "games": [
                 {**{"slug": g.slug, "title": g.title, "accent": g.accent, "teaches": g.teaches,
-                    "note": g.note, "cover": list(g.cover)},
+                    "note": g.note, "cover": list(g.cover),
+                    **({"hero": g.hero, "focus": list(g.focus)} if g.hero else {})},
                  **({"path": g.path, "exec": list(g.exec)} if g.path else
                     {"builds": {t: {"version": b.version, "url": b.url, "exec": list(b.exec),
                                     "size": b.size, "sha256": b.sha256}

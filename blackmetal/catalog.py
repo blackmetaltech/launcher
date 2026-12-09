@@ -6,6 +6,8 @@ A manifest is JSON:
         {"slug": "grid", "title": "GRID", "accent": "#f2b705",
          "note": "Two lines at most.", "teaches": "Power systems",
          "cover": ["covers/grid.jpg"],            # relative to the manifest; or http(s) URLs
+         "hero": "covers/grid-hero.jpg",          # optional: a picture with no menu, HUD or lettering
+         "focus": [0.66, 0.4],                    # optional: the point of `hero` to keep in view
          "builds": {"linux-x86_64": {"version": "1.19.0", "url": "grid-1.19.0-linux.zip",
                                      "size": 12345678, "sha256": "<64 hex>",
                                      "exec": ["grid"]}}}]}
@@ -19,6 +21,7 @@ file and from a web address alike.
 """
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -28,6 +31,7 @@ from . import NAME, VERSION
 from . import platform as _platform
 
 SCHEMA = 2
+DEFAULT_FOCUS = (0.66, 0.4)
 PACK = Path(__file__).resolve().parent.parent  # the launcher folder, one above the package
 BUNDLED_MANIFEST = PACK / "games.json"
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -68,6 +72,8 @@ class Game:
     teaches: str = ""
     note: str = ""
     cover: tuple = ()  # picture files or URLs; the first one that loads is shown
+    hero: str = ""  # a picture fit to fill the window (no menus, no lettering); empty: show the cover whole
+    focus: tuple = DEFAULT_FOCUS  # the point of `hero`, 0..1 across and down, that stays in view
     path: str = ""  # set for a game that lives in a folder already
     exec: tuple = ()  # its start command, relative to `path`
     builds: dict = field(default_factory=dict)  # target -> Build
@@ -96,8 +102,26 @@ def parse_game(entry, base=""):
         slug=entry["slug"], title=entry["title"], accent=entry["accent"],
         teaches=entry.get("teaches", ""), note=entry.get("note", ""),
         cover=tuple(_locate(c, base) for c in entry.get("cover") or ()),
+        hero=_locate(entry["hero"], base) if entry.get("hero") else "", focus=_focus(entry, where),
         path=str(Path(base) / entry["path"]) if entry.get("path") and base else entry.get("path", ""),
         exec=tuple(entry.get("exec") or ()), builds=builds)
+
+
+def _focus(entry, where):
+    focus = entry.get("focus")
+    if focus is None:
+        return DEFAULT_FOCUS
+    ok = (isinstance(focus, (list, tuple)) and len(focus) == 2
+          and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in focus))
+    if not ok:
+        raise ManifestError(f"{where}: focus is [x, y], each between 0 and 1")
+    return (float(focus[0]), float(focus[1]))
+
+
+def is_source_checkout():
+    """True when the launcher runs from a git checkout, not from a packed build: the notes in the
+    catalogue are for the people who build the games, so only a checkout shows them."""
+    return not getattr(sys, "frozen", False) and (PACK / ".git").exists()
 
 
 def _locate(ref, base):

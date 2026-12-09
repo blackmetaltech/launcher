@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import platform as _platform
+from .catalog import DEFAULT_FOCUS
 
 KINDS = ("manual", "managed")
 DEFAULT_ACCENT = "#8d8d8d"
@@ -88,6 +89,15 @@ class Item:
         return ([str(Path(here) / c) for c in self.descriptor().get("cover") or ()] +
                 [str(Path(here) / name) for name in COVER_NAMES] if here else []) + \
             list(self.game.cover if self.game else ())
+
+    def hero(self):
+        """The picture that fills the window for this game, or None: a catalogue `hero` that is a
+        file on this machine."""
+        hero = self.game.hero if self.game else ""
+        return hero if hero and not hero.startswith(("http://", "https://")) and Path(hero).is_file() else None
+
+    def focus(self):
+        return self.game.focus if self.game else DEFAULT_FOCUS
 
     def installed_version(self):
         return self.record.version if self.record else ""

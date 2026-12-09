@@ -118,6 +118,34 @@ class CatalogTest(Scratch):
         games = catalog.parse_manifest(manifest("a", path="here", **{"builds": {}}), str(self.dir))
         self.assertEqual(catalog.listed(games), games)
 
+    def test_hero_and_focus_are_optional_and_checked(self):
+        base = {"slug": "a", "title": "A", "accent": "#ff7a1a", "path": "."}
+        plain = catalog.parse_game(base, str(self.dir))
+        self.assertEqual((plain.hero, plain.focus), ("", catalog.DEFAULT_FOCUS))
+        full = catalog.parse_game({**base, "hero": "art/h.jpg", "focus": [0.2, 1]}, str(self.dir))
+        self.assertEqual(full.hero, str(self.dir / "art" / "h.jpg"))
+        self.assertEqual(full.focus, (0.2, 1.0))
+        for bad in ([0.5], [0.5, 1.5], "centre", [True, 0.5], [0.1, "x"]):
+            with self.assertRaises(catalog.ManifestError, msg=bad):
+                catalog.parse_game({**base, "focus": bad}, str(self.dir))
+
+    def test_a_hero_that_is_not_on_this_machine_is_not_offered(self):
+        write(self.dir / "art" / "h.jpg", "x")
+        game = catalog.parse_game({"slug": "a", "title": "A", "accent": "#ff7a1a", "path": ".",
+                                   "hero": "art/h.jpg"}, str(self.dir))
+        self.assertEqual(Item(game).hero(), str(self.dir / "art" / "h.jpg"))
+        (self.dir / "art" / "h.jpg").unlink()
+        self.assertIsNone(Item(game).hero())
+        self.assertIsNone(Item(None, Library(self.dir).add_manual("B", self.dir)).hero())
+
+    def test_the_shipped_copy_follows_the_text_rules(self):
+        for g in catalog.load_manifest():
+            for text in (g.teaches, g.note):
+                self.assertNotRegex(text, r"(?i)\breal\b", g.slug)
+                self.assertNotRegex(text, r"\bowner\b|\bnot played\b", g.slug)
+            self.assertRegex(g.teaches, r"^[A-Z][^:]*: \S", g.slug)  # kicker, then a plain list
+            self.assertNotIn(g.teaches[-1], ".!", g.slug)
+
     def test_the_shipped_catalogue_reads(self):
         # Its games are source checkouts beside the launcher. Where they exist (a development
         # machine) each is ready with a picture; where they do not (a checkout of this repository

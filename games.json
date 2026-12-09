@@ -5,8 +5,8 @@
       "slug": "gigawatt",
       "title": "GIGAWATT",
       "accent": "#ff7a1a",
-      "teaches": "AI datacenters: real hardware, power, cooling, networks, contracts",
-      "note": "Runs from source against your real save. The game the others were modelled on.",
+      "teaches": "AI datacenters: hardware, power, cooling, networks, contracts",
+      "note": "Runs from source against your own save. The game the others were modelled on.",
       "path": "../ai-factory",
       "exec": [
         "sh",
@@ -15,6 +15,11 @@
       "cover": [
         "../ai-factory/site/assets/site-screen.webp",
         "../ai-factory/site/assets/campus-aisle.webp"
+      ],
+      "hero": "../ai-factory/site/assets/hero.webp",
+      "focus": [
+        0.6,
+        0.45
       ]
     },
     {
@@ -22,7 +27,7 @@
       "title": "SPIKE",
       "accent": "#2f6f8f",
       "teaches": "Neuroscience: wire spiking neurons and run a body",
-      "note": "Plays the exported build in build/export/linux (built 2026-11-30), not the source.",
+      "note": "Plays the exported build in build/export/linux, not the source.",
       "path": "../spikes",
       "exec": [
         "make",
@@ -37,7 +42,7 @@
       "title": "GRID",
       "accent": "#f2b705",
       "teaches": "Power systems: AC circuits, transformers, load flow, protection",
-      "note": "v1.19.0 released. Waiting on owner feedback and a phone pass.",
+      "note": "v1.19.0 released. Waiting on feedback and a phone pass.",
       "path": "../grid",
       "exec": [
         "make",
@@ -46,6 +51,11 @@
       "cover": [
         "../grid/site/assets/shots/hero-island.jpg",
         "../grid/site/assets/og.jpg"
+      ],
+      "hero": "../grid/site/assets/shots/hero-island.jpg",
+      "focus": [
+        0.6,
+        0.45
       ]
     },
     {
@@ -53,7 +63,7 @@
       "title": "LOADPATH",
       "accent": "#d94f30",
       "teaches": "Structures: statics, trusses, stress, beams, buckling",
-      "note": "Chapters 1-3 private. Owner has not played chapter 1.",
+      "note": "Chapters 1 to 3 are private.",
       "path": "../loadpath",
       "exec": [
         "make",
@@ -69,7 +79,7 @@
       "title": "EQUILIBRIUM",
       "accent": "#4fa3d1",
       "teaches": "Chemical engineering: stoichiometry, equilibrium, kinetics",
-      "note": "master branch, run from source.",
+      "note": "Runs from the master branch.",
       "path": "../equilibrium",
       "exec": [
         "make",
@@ -85,7 +95,7 @@
       "title": "CIRCUITS",
       "accent": "#5cb85c",
       "teaches": "Electronics: RC/RL, semiconductors, op-amps, filters",
-      "note": "0.7 unreleased. Ready for the owner to play.",
+      "note": "Version 0.7 is not released yet. Ready to play.",
       "path": "../circuits",
       "exec": [
         "make",
@@ -93,6 +103,11 @@
       ],
       "cover": [
         "../circuits/site/assets/og.jpg"
+      ],
+      "hero": "../circuits/site/assets/og.jpg",
+      "focus": [
+        0.6,
+        0.55
       ]
     },
     {
@@ -100,7 +115,7 @@
       "title": "LENSCRAFT",
       "accent": "#b07fd6",
       "teaches": "Optics: mirrors, lenses, instruments, interference",
-      "note": "Early. Engine tested, front-end still a placeholder.",
+      "note": "Early. The engine is tested; the front end is a placeholder.",
       "path": "../lenscraft",
       "exec": [
         "make",
