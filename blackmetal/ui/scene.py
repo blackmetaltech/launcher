@@ -447,6 +447,31 @@ class Art(QObject):
             QCoreApplication.processEvents()
 
 
+THUMB_FLOOR = 0.06  # the least mean relative luminance a rail picture may have, before the dimming
+
+
+def mean_luminance(img):
+    """The mean relative luminance of `img`, from a 24 x 14 sample."""
+    small = img.scaled(24, 14, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    values = [luminance(small.pixelColor(x, y)) for y in range(small.height()) for x in range(small.width())]
+    return sum(values) / len(values)
+
+
+def lift_dark(img, floor=THUMB_FLOOR, passes=3):
+    """A very dark picture brought up to a mean luminance of `floor` (it is screened over itself, which
+    lifts shadows and leaves highlights), so that no rail tile is a black box. A picture that is bright
+    enough comes back as it is; pure black cannot be lifted and is left."""
+    for _ in range(passes):
+        if mean_luminance(img) >= floor:
+            break
+        base = img.copy()
+        p = QPainter(img)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
+        p.drawImage(0, 0, base)
+        p.end()
+    return img
+
+
 def _crop(src, w, h, dpr):
     if src is None:
         return None
@@ -454,6 +479,6 @@ def _crop(src, w, h, dpr):
     scaled = src.scaled(max(1, round(src.width() * k)), max(1, round(src.height() * k)),
                         Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
     x, y = (scaled.width() - round(w * dpr)) // 2, (scaled.height() - round(h * dpr)) // 2
-    out = scaled.copy(x, y, round(w * dpr), round(h * dpr))
+    out = lift_dark(scaled.copy(x, y, round(w * dpr), round(h * dpr)))
     out.setDevicePixelRatio(dpr)
     return out

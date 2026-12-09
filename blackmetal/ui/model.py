@@ -7,6 +7,8 @@ from pathlib import Path
 from .. import platform as _platform
 from ..library import status
 
+DIM = 0.28  # how much black lies over a rail tile that is not selected
+DIM_UNAVAILABLE = 0.45  # a game with no build for this machine sits further back
 SYSTEMS = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}
 
 
@@ -104,29 +106,29 @@ def view_for(item, target=None, running=False, busy=None, error=None, log_exists
             text, label = f"Downloading v{version}" if version else "Downloading", f"Downloading {int(fraction * 100)}%"
         else:
             text, label, fraction = "Unpacking", "Unpacking", None
-        return View("installing", text, "ring", label, "track", False, "", (), (), "progress", 0.45,
+        return View("installing", text, "ring", label, "track", False, "", (), (), "progress", DIM,
                     fraction, label)
     if running:
         return View("running", "Running", "pip_pulse", "Stop", "outline", True, "stop", logs + ("folder",)
-                    if here else logs, (), "running", 0.45)
+                    if here else logs, (), "running", DIM)
     if error:
         kind, sentence = error
         return View("error", sentence, "triangle", "Try again", "fill", True,
-                    "install" if kind == "install" else "play", logs, more, "triangle", 0.45, fault=sentence)
+                    "install" if kind == "install" else "play", logs, more, "triangle", DIM, fault=sentence)
     if where == "install":
         text = f"Not installed · v{version}" if version else "Not installed"
-        return View("not_installed", text, "ring", "Install", "fill", True, "install", (), more, "down", 0.45)
+        return View("not_installed", text, "ring", "Install", "fill", True, "install", (), more, "down", DIM)
     if where == "unavailable":
         return View("unavailable", f"No build for {friendly_target(target)} yet", "ring", "Install", "fill",
-                    False, "", (), (), "dash", 0.6)
+                    False, "", (), (), "dash", DIM_UNAVAILABLE)
     if where == "missing":
         return View("missing", "Folder not found: ", "triangle", "Locate folder", "fill", True, "locate", (),
-                    more, "triangle", 0.45, path=item.dir() or "")
+                    more, "triangle", DIM, path=item.dir() or "")
     buttons = (("update",) if where == "update" else ()) + logs + ("folder",)
     playable = item.playable()
     if where == "update":
         return View("update", f"Update to v{version} · v{installed} installed", "pip_up", "Play", "fill",
-                    playable, "play", buttons, more, "up", 0.45)
+                    playable, "play", buttons, more, "up", DIM)
     if item.record and item.record.kind == "managed":
         text = f"Installed · v{installed}" if installed else "Installed"
         state = "installed"
@@ -134,7 +136,7 @@ def view_for(item, target=None, running=False, busy=None, error=None, log_exists
         text, state = "Added by hand", "installed"
     else:
         text, state = f"Local folder · {Path(item.game.path).name}", "local"
-    return View(state, text, "pip", "Play", "fill", playable, "play", buttons, more, "", 0.45)
+    return View(state, text, "pip", "Play", "fill", playable, "play", buttons, more, "", DIM)
 
 
 def rail_order(items, running, played):

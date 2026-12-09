@@ -1234,6 +1234,71 @@ class StageTest(unittest.TestCase):
         self.assertGreater(scene.scrim_strength(0.5), 0.85)
         self.assertAlmostEqual(scene.scrim_strength(1.0), 0.92)
 
+    # -- the rail's brightness (round 2, item 1) -----------------------------------------------
+    def tile_window(self, i):
+        """The left 60 % of tile i without its frame, as an integer rectangle (the glyph disc is right)."""
+        from PySide6.QtCore import QRect
+        r = self.s.tile_rect(i)
+        return QRect(round(r.x()) + 4, round(r.y()) + 4, round(r.width() * 0.6), round(r.height()) - 8)
+
+    def mean_lum(self, img):
+        from blackmetal.ui.theme import luminance
+        small = img.scaled(24, 14)
+        return sum(luminance(small.pixelColor(x, y)) for x in range(24) for y in range(14)) / (24 * 14)
+
+    def test_the_selected_tile_is_painted_at_full_brightness_whatever_came_before_it(self):
+        s = self.s
+        for slug in self.slugs:
+            self.rig.select(slug)
+            i = s.index()
+            frame = s.grab().toImage()
+            thumb = s.art.thumb(s.art_of[slug][1], *s.m.tile, s.dpr).toImage()
+            win = self.tile_window(i)
+            r = s.tile_rect(i)
+            from PySide6.QtCore import QRect
+            same = thumb.copy(QRect(win.x() - round(r.x()), win.y() - round(r.y()), win.width(), win.height()))
+            shown, raw = self.mean_lum(frame.copy(win)), self.mean_lum(same)
+            self.assertAlmostEqual(shown, raw, delta=0.02 + 0.03 * raw, msg=(slug, shown, raw))
+
+    def test_an_unselected_tile_is_darkened_by_the_dim_and_no_more(self):
+        s = self.s
+        self.rig.select("grid")
+        frame = s.grab().toImage()
+        for i, item in enumerate(s.items):
+            if item.slug == "grid":
+                continue
+            r = s.tile_rect(i)
+            if r.left() < s.m.margin or r.right() > s.m.w - s.m.margin:
+                continue  # scrolled out of sight
+            from PySide6.QtCore import QRect
+            win = self.tile_window(i)
+            thumb = s.art.thumb(s.art_of[item.slug][1], *s.m.tile, s.dpr).toImage()
+            same = thumb.copy(QRect(win.x() - round(r.x()), win.y() - round(r.y()), win.width(), win.height()))
+            shown, raw = self.mean_lum(frame.copy(win)), self.mean_lum(same)
+            # black at DIM over the picture: linear light falls by about the same share
+            expected = raw * (1 - model.DIM) ** 2.2
+            self.assertAlmostEqual(shown, expected, delta=0.01 + 0.1 * raw, msg=(item.slug, shown, raw))
+
+    def test_no_thumbnail_is_a_black_box(self):
+        from blackmetal.ui import scene
+        s = self.s
+        for item in s.items:
+            raw = s.art.thumb(s.art_of[item.slug][1], *s.m.tile, s.dpr).toImage()
+            self.assertGreaterEqual(self.mean_lum(raw), scene.THUMB_FLOOR - 0.005, item.slug)
+
+    def test_lifting_a_dark_picture_stops_at_the_floor_and_leaves_a_bright_one_alone(self):
+        from PySide6.QtGui import QColor, QImage
+        from blackmetal.ui import scene
+        dark = QImage(40, 22, QImage.Format.Format_ARGB32_Premultiplied)
+        dark.fill(QColor("#101010"))
+        bright = QImage(40, 22, QImage.Format.Format_ARGB32_Premultiplied)
+        bright.fill(QColor("#e0e0e0"))
+        self.assertGreaterEqual(scene.mean_luminance(scene.lift_dark(dark)), scene.THUMB_FLOOR)
+        self.assertEqual(scene.lift_dark(bright), bright)
+        black = QImage(40, 22, QImage.Format.Format_ARGB32_Premultiplied)
+        black.fill(QColor("#000000"))
+        scene.lift_dark(black)  # pure black has nothing to lift: it must not loop for ever
+
     def test_the_selected_tile_is_always_fully_in_view_with_context(self):
         from blackmetal.ui.layout import rail_scroll
         from blackmetal.ui.theme import metrics

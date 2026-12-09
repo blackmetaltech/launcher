@@ -727,10 +727,11 @@ class Stage(QWidget):
         p.drawPixmap(r.topLeft(), pix)
         hover = self.hover_dark.get(slug, 0.0)
         dark = view.dim * (1 - lift)
-        dark = dark + (0.20 - dark) * hover if hover and not sel else dark
+        dark = dark + (0.10 - dark) * hover if hover and not sel else dark
         p.fillRect(r, rgba("#000000", dark))
         running = view.state == "running"
         breathe = self.pulse if running else 1.0
+        p.setBrush(Qt.BrushStyle.NoBrush)  # the last tile's glyph disc left its brush: it would fill this tile
         if sel:
             c = QColor(accent_ink(item.accent()) if slug != self.slug else self.ink)
             c.setAlphaF(breathe)
