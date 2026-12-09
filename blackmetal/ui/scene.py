@@ -224,7 +224,11 @@ def scrim_layer(m, accent, a0, dpr=1.0, top_a=0.78):
     bottom.setColorAt(1.0, rgba("#000000", 0.97))
     p.fillRect(0, 0, w, h, bottom)
     top = QLinearGradient(0, 0, 0, 120 * s)
+    # Over paper-white art the top scrim holds its strength for part of the way down, so the
+    # top bar's text (it sits below the edge) is still on black; over dark art it fades at once.
+    hold = 0.55 * clamp((top_a - 0.78) / 0.18, 0.0, 1.0)
     top.setColorAt(0, rgba("#000000", top_a))
+    top.setColorAt(hold, rgba("#000000", top_a))
     top.setColorAt(1, rgba("#000000", 0.0))
     p.fillRect(0, 0, w, round(120 * s), top)
     vig = QRadialGradient(QPointF(w * 0.62, h * 0.40), 0.75 * max(w, h))
