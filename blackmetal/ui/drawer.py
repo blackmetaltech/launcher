@@ -4,7 +4,7 @@ import shlex
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFontMetricsF, QPainter
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from .. import platform as _platform
@@ -29,7 +29,10 @@ class Drawer(QWidget):
         v.setSpacing(0)
         self.heading = QLabel("Add a game")
         self.heading.setFont(theme.role_font("heading", m))
-        self.heading.setStyleSheet(f"color: {BONE};")
+        # the application's style sheet gives every widget the body family, and a style sheet beats setFont:
+        # the display face has to be asked for in a style sheet of the heading's own
+        self.heading.setStyleSheet(f"color: {BONE}; font-family: '{theme.DISPLAY_FONT}'; font-weight: 500;"
+                                   f" font-size: {m.tx(36)}px;")
         v.addWidget(self.heading)
         v.addSpacing(m.px(24))
         self.folder = self.line(v, "Folder", "Where the game is installed")
@@ -99,7 +102,7 @@ class Drawer(QWidget):
 
     def paintEvent(self, _event):
         p = QPainter(self)
-        p.fillRect(self.rect(), rgba("#000000", 0.96))
+        p.fillRect(self.rect(), QColor("#000000"))  # opaque: the print, the top bar and the rail must not show through
         p.fillRect(0, 0, 1, self.height(), rgba(BONE, 0.18))
         p.end()
 

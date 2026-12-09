@@ -1584,6 +1584,28 @@ class StageTest(unittest.TestCase):
         img = s.grab().toImage()
         self.assertGreater(img.width(), 0)
 
+    def test_the_drawer_keeps_its_display_heading_and_is_opaque_black(self):
+        from PySide6.QtGui import QFontDatabase
+        rig, s = self.rig, self.s
+        rig.reset()
+        rig.select("spikes")
+        s.open_drawer()
+        s.set_drawer(1.0)
+        rig.settle()
+        d = s.drawer
+        d.heading.ensurePolished()
+        self.assertEqual(d.heading.font().family(), "Cormorant Garamond")
+        self.assertEqual(d.heading.font().weight(), 500)
+        self.assertEqual(d.heading.font().pixelSize(), s.m.tx(36))
+        img = s.grab().toImage()
+        # empty places of the panel, over the print, the top-bar labels and the rail: pure black
+        for rel in ((14, 120), (d.width() // 2, 200), (14, 330), (d.width() - 14, 20), (d.width() // 2, s.height() - 20),
+                    (d.width() - 14, s.height() - 90)):
+            c = img.pixelColor(d.x() + rel[0], rel[1])
+            self.assertEqual(c.name(), "#000000", (rel, c.name()))
+        s.set_drawer(0.0)
+        s.drawer_closed()
+
     def test_add_game_in_the_drawer_fills_in_the_name_and_the_command_from_the_folder(self):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
