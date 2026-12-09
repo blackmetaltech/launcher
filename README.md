@@ -130,7 +130,9 @@ starts the first of `run`, `start`, `play`, `launch` it finds (`.sh` on Linux an
 
 ## The window
 
-One painted stage: the selected game's picture, its liner notes and a rail of the other games. Games with a `hero` image in `games.json` (with an optional `focus` point, `[x, y]` from 0 to 1) get it full-bleed; the rest get their cover shown whole on a generated plate.
+One painted stage: the selected game's picture, its liner notes and a rail of the other games. Games with a `hero` image in `games.json` (with an optional `focus` point, `[x, y]` from 0 to 1) get it full-bleed; the rest get their cover shown whole on a generated plate. A rail tile crops around `thumb` (`[x, y]`, or `"whole"` for a very wide picture; default: the hero's `focus`, else the middle).
+
+GIGAWATT has no `hero` for now: its site picture carries in-game labels, so it is shown as a framed print until a clean capture exists (see `_comment` in `games.json`). CIRCUITS uses the 1280 x 720 bench render `ch1.jpg` from its site assets, the sharpest clean picture there is.
 
 Keys: Left/Right move along a row, Up/Down move between the top bar, the buttons and the rail, Enter or Space acts, Esc goes back to the rail, F5 checks for updates, Menu opens More.
 

@@ -159,6 +159,14 @@ class CatalogTest(Scratch):
             with self.assertRaises(catalog.ManifestError, msg=bad):
                 catalog.parse_game({**base, "thumb": bad}, str(self.dir))
 
+    def test_the_shipped_catalogue_bleeds_only_pictures_with_no_lettering(self):
+        games = {g["slug"]: g for g in json.loads((catalog.PACK / "games.json").read_text())["games"]}
+        self.assertNotIn("hero", games["gigawatt"])  # its site picture has in-game labels: framed print
+        self.assertTrue(games["circuits"]["hero"].endswith("circuits/site/assets/ch1.jpg"))
+        for g in games.values():
+            if g.get("hero"):
+                self.assertTrue((catalog.PACK / g["hero"]).is_file(), g["slug"])
+
     def test_a_catalogue_kept_for_offline_starts_keeps_the_thumb(self):
         game = catalog.parse_game({"slug": "a", "title": "A", "accent": "#ff7a1a", "path": ".", "thumb": [0.1, 0.5]},
                                   str(self.dir))

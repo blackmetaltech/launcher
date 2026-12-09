@@ -16,11 +16,7 @@
         "../ai-factory/site/assets/site-screen.webp",
         "../ai-factory/site/assets/campus-aisle.webp"
       ],
-      "hero": "../ai-factory/site/assets/hero.webp",
-      "focus": [
-        0.6,
-        0.45
-      ]
+      "_comment": "No hero until a clean capture exists: site hero.webp has in-game labels (C7, 5 racks). It is shown as a framed print."
     },
     {
       "slug": "spikes",
@@ -108,10 +104,10 @@
       "cover": [
         "../circuits/site/assets/og.jpg"
       ],
-      "hero": "../circuits/site/assets/og.jpg",
+      "hero": "../circuits/site/assets/ch1.jpg",
       "focus": [
-        0.6,
-        0.55
+        0.55,
+        0.6
       ]
     },
     {
