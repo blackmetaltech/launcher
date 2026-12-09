@@ -62,7 +62,18 @@ def wrap(text, metrics, width, max_lines):
 
 
 def elide_path(path, metrics, width):
+    """A folder path cut between folders: the first one stays and so do as many of the last ones as fit,
+    each whole ("/home/\u2026/games/circuits"); a path too short to cut that way is cut in the middle."""
     from PySide6.QtCore import Qt
+    if metrics.horizontalAdvance(path) <= width:
+        return path
+    sep = "\\" if "\\" in path and "/" not in path else "/"
+    parts = path.split(sep)
+    head = 2 if parts[0] in ("", ) or parts[0].endswith(":") else 1
+    for keep in range(len(parts) - head - 1, 0, -1):
+        cut = sep.join(parts[:head] + ["\u2026"] + parts[-keep:])
+        if metrics.horizontalAdvance(cut) <= width:
+            return cut
     return metrics.elidedText(path, Qt.TextElideMode.ElideMiddle, width)
 
 
@@ -101,13 +112,13 @@ def view_for(item, target=None, running=False, busy=None, error=None, log_exists
     if busy:
         fraction, word = busy
         if word == "Downloading" and fraction >= 1.0:
-            text, label, fraction = "Checking the file", "Checking", None
+            label, fraction = "Checking", None
         elif word == "Downloading":
-            text, label = f"Downloading v{version}" if version else "Downloading", f"Downloading {int(fraction * 100)}%"
+            label = f"Downloading {int(fraction * 100)}%"
         else:
-            text, label, fraction = "Unpacking", "Unpacking", None
-        return View("installing", text, "ring", label, "track", False, "", (), (), "progress", DIM,
-                    fraction, label)
+            label, fraction = "Unpacking", None
+        # the button says the stage; a status line above it would say it twice, so there is none
+        return View("installing", "", "", label, "track", False, "", (), (), "progress", DIM, fraction, label)
     if running:
         return View("running", "Running", "pip_pulse", "Stop", "outline", True, "stop", logs + ("folder",)
                     if here else logs, (), "running", DIM)

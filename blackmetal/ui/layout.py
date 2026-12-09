@@ -227,11 +227,11 @@ def compute_layout(m, c):
         status_lines = tuple(model.wrap(view.status, fs, avail, 2))
     else:
         status_lines = tuple(model.wrap(view.status, fs, avail, 1))
-    L.status_lines = status_lines
+    L.status_lines = status_lines = tuple(l for l in status_lines if l)
     sh = line_h * len(status_lines)
     srect = QRectF(m.margin + glyph, y - sh, avail, sh)
-    _rec(L, "status", "\n".join(status_lines), srect, "status", m.tx(15), "fault" if view.state == "error" else "bone",
-         "liner3")
+    if status_lines:  # a failure is a bone sentence: the red is the glyph and the rule, nothing else
+        _rec(L, "status", "\n".join(status_lines), srect, "status", m.tx(15), "bone", "liner3")
     L.rects["glyph"] = QRectF(m.margin, srect.top() + (line_h - m.tx(14)) / 2, m.tx(14), m.tx(14))
     L.rects["status"] = srect
     y = srect.top() - px(18)

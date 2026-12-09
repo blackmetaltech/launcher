@@ -674,7 +674,8 @@ class Stage(QWidget):
         if view.glyph == "pip_pulse":
             alpha *= self.pulse
         colour = QColor(FAULT) if view.glyph == "triangle" else QColor(self.ink) if view.glyph != "ring" else QColor(BONE)
-        glyphs.draw(p, view.glyph, g, colour, alpha)
+        if view.glyph:
+            glyphs.draw(p, view.glyph, g, colour, alpha)
         if view.state == "error":
             s = L.rects["status"]
             w = m.column * self.fault_t

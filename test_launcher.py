@@ -722,12 +722,13 @@ class ModelTest(Scratch):
     def test_progress_has_words_for_each_stage(self):
         item = self.item()
         v = self.view(item, busy=[0.42, "Downloading"])
+        # the button says the stage; a status line above it would say it twice, so there is none
         self.assertEqual((v.status, v.primary, v.primary_kind, v.fraction, v.rail),
-                         ("Downloading v1.0.0", "Downloading 42%", "track", 0.42, "progress"))
+                         ("", "Downloading 42%", "track", 0.42, "progress"))
         v = self.view(item, busy=[1.0, "Downloading"])
-        self.assertEqual((v.status, v.fraction), ("Checking the file", None))
+        self.assertEqual((v.status, v.primary, v.fraction), ("", "Checking", None))
         v = self.view(item, busy=[1.0, "Installing"])
-        self.assertEqual((v.status, v.fraction, v.buttons), ("Unpacking", None, ()))
+        self.assertEqual((v.status, v.primary, v.fraction, v.buttons), ("", "Unpacking", None, ()))
 
     def test_a_failure_is_one_plain_sentence_with_try_again(self):
         item = self.item()
@@ -797,6 +798,18 @@ class TextTest(unittest.TestCase):
         self.assertFalse(lines[0].endswith("\u2026"))
         self.assertTrue(all(self.fm.horizontalAdvance(l) <= 300 for l in lines))
         self.assertEqual(model.wrap(text, self.fm, 300, 1)[0][-1], "\u2026")
+
+    def test_a_path_is_cut_between_folders_and_keeps_the_last_ones_whole(self):
+        path = "/tmp/claude-1000/s/477787094828/scratchpad/home/rig3/gone/circuits"
+        sep_parts = path.split("/")
+        for width in (150, 230, 300):
+            cut = model.elide_path(path, self.fm, width)
+            self.assertLessEqual(self.fm.horizontalAdvance(cut), width, cut)
+            self.assertTrue(cut.startswith("/tmp/") and cut.endswith("/circuits") and "\u2026" in cut, cut)
+            for piece in cut.split("/"):
+                self.assertTrue(piece == "\u2026" or piece in sep_parts, (width, piece, cut))  # no folder is cut in two
+        self.assertEqual(model.elide_path("/a/b", self.fm, 400), "/a/b")
+        self.assertEqual(model.elide_path("C:\\Games\\Some\\Deep\\Folder\\circuits", self.fm, 150).split("\\")[-1], "circuits")
 
     def test_a_path_is_cut_in_the_middle(self):
         path = "/home/someone/games/a/very/long/folder/name/that/goes/on"
@@ -1503,6 +1516,45 @@ class StageTest(unittest.TestCase):
         rig.c.notice = None
         rig.settle()
         self.assertFalse(s.buttons["try"].isVisible())
+
+    def test_a_failure_is_a_bone_sentence_with_a_red_glyph_and_rule_only(self):
+        self.rig.put("equilibrium", "error")
+        self.rig.select("equilibrium")
+        status = next(r for r in self.s.lay.recs if r.kind == "status")
+        self.assertEqual(status.color, "bone")
+        self.assertEqual(self.s.views["equilibrium"].glyph, "triangle")
+        self.s.fault_t = 1.0
+        img = self.s.grab().toImage()
+        rule = self.s.lay.rects["status"]
+        from blackmetal.ui import theme
+        from PySide6.QtGui import QColor
+        red = QColor(theme.FAULT)
+        y = round(rule.top() - self.s.m.px(6))
+        near = lambda c: abs(c.red() - red.red()) + abs(c.green() - red.green()) + abs(c.blue() - red.blue()) < 90
+        self.assertTrue(any(near(img.pixelColor(x, y + dy)) for x in (60, 200) for dy in (0, 1)), "the 2 px rule")
+        text = rule.toAlignedRect()
+        reds = sum(near(img.pixelColor(x, y2)) for x in range(text.left(), text.left() + 360)
+                   for y2 in range(text.top(), text.bottom()))
+        self.assertEqual(reds, 0, "no red in the sentence")
+
+    def test_while_installing_there_is_no_status_line_and_no_gap_for_one(self):
+        self.rig.put("spikes", "installing")
+        self.rig.select("spikes")
+        L = self.s.lay
+        self.assertFalse([r for r in L.recs if r.kind == "status"])
+        self.rig.reset()
+        self.rig.put("spikes", "installed")
+        self.rig.select("spikes")
+        gap = lambda L: L.rects["tile_top"] and (L.controls["primary"].top() - [r for r in L.recs if r.kind == "teaches"][0].rect.bottom())
+        busy_gap = None
+        self.rig.reset()
+        self.rig.put("spikes", "installing")
+        self.rig.select("spikes")
+        busy_gap = gap(self.s.lay)
+        self.rig.reset()
+        self.rig.put("spikes", "installed")
+        self.rig.select("spikes")
+        self.assertLess(busy_gap, gap(self.s.lay) - 20)
 
     def test_the_check_for_updates_button_says_so_while_it_works(self):
         rig, s = self.rig, self.s
