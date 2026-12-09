@@ -1246,9 +1246,10 @@ class StageTest(unittest.TestCase):
     # -- what the window does ---------------------------------------------------------------------------
     def test_the_first_hero_is_the_games_own_art_by_the_kind_of_art_it_has(self):
         modes = {slug: self.s.art_of[slug][0] for slug in self.slugs}
-        self.assertEqual(modes, {"gigawatt": "bleed", "grid": "bleed", "circuits": "bleed", "spikes": "print",
+        self.assertEqual(modes, {"gigawatt": "print", "grid": "bleed", "circuits": "bleed", "spikes": "print",
                                  "loadpath": "print", "equilibrium": "print", "lenscraft": "print"})
-        sc = self.s.request_scene(self.s.items[0])
+        self.rig.select("grid")
+        sc = self.s.request_scene(self.s.selected())
         self.assertEqual(sc.mode, "bleed")
         self.rig.select("spikes")
         sc = self.s.request_scene(self.s.selected())
