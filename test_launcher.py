@@ -119,11 +119,18 @@ class CatalogTest(Scratch):
         self.assertEqual(catalog.listed(games), games)
 
     def test_the_shipped_catalogue_reads(self):
-        games = catalog.load_manifest()
-        self.assertEqual(len({g.slug for g in games}), len(games))
-        for g in games:
+        # Its games are source checkouts beside the launcher. Where they exist (a development
+        # machine) each is ready with a picture; where they do not (a checkout of this repository
+        # alone, or a packaged launcher) each is left out, not shown as missing.
+        shipped = catalog.load_manifest()
+        self.assertEqual(len({g.slug for g in shipped}), len(shipped))
+        self.assertGreaterEqual(len(shipped), 7)
+        for g in shipped:
+            self.assertTrue(g.path, g.slug)
+        for g in catalog.listed(shipped):
             self.assertEqual(status(Item(g), TARGET), "ready", g.slug)
             self.assertTrue(Item(g).covers(), g.slug)
+        self.assertTrue(all(Path(g.path).is_dir() for g in catalog.listed(shipped)))
 
 
 class LibraryTest(Scratch):
