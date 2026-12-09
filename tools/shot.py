@@ -43,6 +43,33 @@ def contact_sheet(shots, path, width=426):
     sheet.save(str(path))
 
 
+def stepped(rig, start=None):
+    """Take the stage's animation clock into our hands, from where it is now (animations started before
+    keep their own start times): returns `step(ms)`, which moves the clock on in 16 ms ticks, as the real
+    timer would, and returns the ms since this call."""
+    start = rig.s.anim.clock() if start is None else start
+    t = [start]
+    rig.s.anim.clock = lambda: t[0]
+
+    def step(ms):
+        target = t[0] + ms / 1000
+        while t[0] < target - 1e-9:
+            t[0] = min(target, t[0] + 0.016)
+            rig.s.anim.tick(t[0])
+        return round((t[0] - start) * 1000)
+    return step
+
+
+def finish(rig, limit_ms=3000):
+    """Let every animation of the stage run out, so that the shot is of a settled frame."""
+    step = stepped(rig)
+    spent = 0
+    while not rig.s.anim.idle and spent < limit_ms:
+        step(16)
+        spent += 16
+    rig.settle()
+
+
 def overlay(img, widget, stage):
     """A popup (a menu) drawn onto the stage's grab, where it would be on screen."""
     p = QPainter(img)
@@ -155,7 +182,12 @@ def main():
     # -- the lightest picture and the longest text ---------------------------------------------------------
     if wanted("21-brightest.png"):
         rig = fresh()
-        best = max((i for i in rig.s.items if i.hero()), key=lambda i: rig.s.request_scene(i).l95)
+        # the lightest picture the window shows, bleed hero or framed print, judged on the whole picture
+        from blackmetal.ui.scene import mean_luminance
+        lights = {i.slug: mean_luminance(rig.s.art.source(rig.s.art_of[i.slug][1])) for i in rig.s.items
+                  if rig.s.art_of[i.slug][0] != "plate"}
+        best = next(i for i in rig.s.items if i.slug == max(lights, key=lights.get))
+        print("brightest picture:", {k: round(v, 3) for k, v in lights.items()}, file=sys.stderr)
         rig.select(best.slug)
         save(rig, "21-brightest.png")
         rig.close()
@@ -168,16 +200,15 @@ def main():
     # -- the crossfade at its midpoint and reduced motion --------------------------------------------------------
     if wanted("23-crossfade-160.png"):
         rig = fresh(motion="full")
-        t = [100.0]
-        rig.s.anim.clock = lambda: t[0]
+        step = stepped(rig)
         rig.s.select("grid")
-        t[0] += 0.160
-        rig.s.anim.tick(t[0])
+        step(160)  # the old liner is out at 90 ms, the new one is rising: about 40 % of the way
         save(rig, "23-crossfade-160.png")
         rig.close()
     if wanted("24-reduced.png"):
         rig = fresh(motion="reduced")
         rig.select("circuits")
+        finish(rig)  # a 150 ms fade is still running when select returns: shoot the settled frame
         save(rig, "24-reduced.png")
         rig.close()
 
