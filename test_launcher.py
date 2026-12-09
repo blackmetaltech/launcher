@@ -86,7 +86,7 @@ class PlatformTest(unittest.TestCase):
         self.assertIn(_platform.target(), _platform.TARGETS)
 
     def test_home_can_be_moved(self):
-        env = dict(os.environ, BLACKMETAL_HOME="/nonexistent/blackmetal-nowhere")
+        env = dict(os.environ, BLACKMETAL_HOME="/nonexistent/nowhere")
         self.assertEqual(_platform.default_home().name, NAME)
         self.assertEqual(Path(env["BLACKMETAL_HOME"]).name, "nowhere")
 
