@@ -12,11 +12,49 @@
         "sh",
         "godot/run.sh"
       ],
-      "cover": [
-        "../ai-factory/site/assets/site-screen.webp",
-        "../ai-factory/site/assets/campus-aisle.webp"
-      ],
-      "_comment": "No hero until a clean capture exists: site hero.webp has in-game labels (C7, 5 racks). It is shown as a framed print."
+      "builds": {
+        "linux-x86_64": {
+          "version": "0.9.5",
+          "url": "https://github.com/blackmetaltech/gigawatt/releases/download/v0.9.5/GIGAWATT-v0.9.5-linux.tar.gz",
+          "size": 118275781,
+          "sha256": "9bacbaae23525b460a3be9924b89e32f5248d06c2b2dace58334abb95e70e317",
+          "exec": [
+            "gigawatt.sh"
+          ]
+        },
+        "macos-arm64": {
+          "version": "0.9.5",
+          "url": "https://github.com/blackmetaltech/gigawatt/releases/download/v0.9.5/GIGAWATT-v0.9.5-macos-arm64.zip",
+          "size": 142127063,
+          "sha256": "9f91e00b001fb499e086be6679fe3660cdc97e601102854ace3a9a4f7b0e6c49",
+          "exec": [
+            "GIGAWATT.app/Contents/MacOS/GIGAWATT"
+          ]
+        },
+        "macos-x86_64": {
+          "version": "0.9.5",
+          "url": "https://github.com/blackmetaltech/gigawatt/releases/download/v0.9.5/GIGAWATT-v0.9.5-macos-x64.zip",
+          "size": 143341398,
+          "sha256": "13dafc93daa25297876979d61a4f1dae8d9940f869eac620c62c658da44a3390",
+          "exec": [
+            "GIGAWATT.app/Contents/MacOS/GIGAWATT"
+          ]
+        },
+        "windows-x86_64": {
+          "version": "0.9.5",
+          "url": "https://github.com/blackmetaltech/gigawatt/releases/download/v0.9.5/GIGAWATT-v0.9.5-windows.zip",
+          "size": 117149318,
+          "sha256": "ce02651126514028a7d1f531ca17ec6a0a6425fc16c1758246ac2a0fe1357557",
+          "exec": [
+            "GIGAWATT.exe"
+          ]
+        }
+      },
+      "hero": "assets/hero/gigawatt.webp",
+      "focus": [
+        0.5,
+        0.5
+      ]
     },
     {
       "slug": "spikes",
@@ -29,8 +67,39 @@
         "make",
         "play"
       ],
-      "cover": [
-        "../spikes/site/assets/og.jpg"
+      "builds": {
+        "linux-x86_64": {
+          "version": "0.6.0",
+          "url": "https://github.com/blackmetaltech/spikes/releases/download/v0.6.0/spike-linux-x86_64.zip",
+          "size": 54785116,
+          "sha256": "ea05ba3a085b518cbd19cde9fbd9dd6c0afc855489e858d9949186c8ba48e07c",
+          "exec": [
+            "spike-run"
+          ]
+        },
+        "macos-arm64": {
+          "version": "0.6.0",
+          "url": "https://github.com/blackmetaltech/spikes/releases/download/v0.6.0/spike-macos-arm64.zip",
+          "size": 45593409,
+          "sha256": "7a715fd60144041e03998fdbf7ccf4582a5fd80425bdd320ff018a7e00902522",
+          "exec": [
+            "Spike.app/Contents/MacOS/Spike"
+          ]
+        },
+        "windows-x86_64": {
+          "version": "0.6.0",
+          "url": "https://github.com/blackmetaltech/spikes/releases/download/v0.6.0/spike-windows-x86_64.zip",
+          "size": 65798378,
+          "sha256": "b2dfca81357617b7186f792e11b20a4a38d469c36e0e464ca5279a5f5971a689",
+          "exec": [
+            "Spike.exe"
+          ]
+        }
+      },
+      "hero": "assets/hero/spikes.webp",
+      "focus": [
+        0.72,
+        0.5
       ]
     },
     {
@@ -44,15 +113,49 @@
         "make",
         "run"
       ],
-      "cover": [
-        "../grid/site/assets/shots/hero-island.jpg",
-        "../grid/site/assets/og.jpg"
-      ],
-      "hero": "../grid/site/assets/shots/hero-island.jpg",
+      "hero": "assets/hero/grid.webp",
       "focus": [
-        0.6,
-        0.45
-      ]
+        0.68,
+        0.5
+      ],
+      "builds": {
+        "linux-x86_64": {
+          "version": "1.19.0",
+          "url": "https://github.com/blackmetaltech/grid/releases/download/v1.19.0/GRID-v1.19.0-linux.tar.gz",
+          "size": 110428419,
+          "sha256": "b9415de4d4afe383adc74ba3f5bebecdc8be0d797eff250a48cc7d88fefc5132",
+          "exec": [
+            "grid.sh"
+          ]
+        },
+        "macos-arm64": {
+          "version": "1.19.0",
+          "url": "https://github.com/blackmetaltech/grid/releases/download/v1.19.0/GRID-v1.19.0-macos.zip",
+          "size": 172739977,
+          "sha256": "6202a9470896d283934a91e87bfcfe21d87547968b79952a8887b6b21cc7a340",
+          "exec": [
+            "GRID.app/Contents/MacOS/GRID"
+          ]
+        },
+        "macos-x86_64": {
+          "version": "1.19.0",
+          "url": "https://github.com/blackmetaltech/grid/releases/download/v1.19.0/GRID-v1.19.0-macos.zip",
+          "size": 172739977,
+          "sha256": "6202a9470896d283934a91e87bfcfe21d87547968b79952a8887b6b21cc7a340",
+          "exec": [
+            "GRID.app/Contents/MacOS/GRID"
+          ]
+        },
+        "windows-x86_64": {
+          "version": "1.19.0",
+          "url": "https://github.com/blackmetaltech/grid/releases/download/v1.19.0/GRID-v1.19.0-windows.zip",
+          "size": 109309706,
+          "sha256": "8374f70b1ac2b2db83d03e0cd883cc7b952965c5914e383321504836ff23e373",
+          "exec": [
+            "GRID.exe"
+          ]
+        }
+      }
     },
     {
       "slug": "loadpath",
@@ -65,9 +168,10 @@
         "make",
         "run"
       ],
-      "cover": [
-        "../loadpath/docs/readme/ch3-stone-arch.png",
-        "../loadpath/docs/readme/title.png"
+      "hero": "assets/hero/loadpath.webp",
+      "focus": [
+        0.5,
+        0.5
       ]
     },
     {
@@ -81,12 +185,47 @@
         "make",
         "run"
       ],
-      "cover": [
-        "../equilibrium/.work/shots-f8e/title.png",
-        "../equilibrium/eq-v014/site/assets/shots/title.jpg"
-      ],
-      "thumb": [
-        0,
+      "builds": {
+        "linux-x86_64": {
+          "version": "0.14.1",
+          "url": "https://github.com/blackmetaltech/equilibrium/releases/download/v0.14.1/EQUILIBRIUM-v0.14.1-linux.tar.gz",
+          "size": 135282792,
+          "sha256": "63b78eabb5197e4610908483c499fd1c646e662c8eea91f0fdde8185d6d4a509",
+          "exec": [
+            "equilibrium.sh"
+          ]
+        },
+        "macos-arm64": {
+          "version": "0.14.1",
+          "url": "https://github.com/blackmetaltech/equilibrium/releases/download/v0.14.1/EQUILIBRIUM-v0.14.1-macos.zip",
+          "size": 197598814,
+          "sha256": "e01ee1fd5b64526d742c982bd75b01de598332a30b2b26f73c2a877126e75718",
+          "exec": [
+            "EQUILIBRIUM.app/Contents/MacOS/EQUILIBRIUM"
+          ]
+        },
+        "macos-x86_64": {
+          "version": "0.14.1",
+          "url": "https://github.com/blackmetaltech/equilibrium/releases/download/v0.14.1/EQUILIBRIUM-v0.14.1-macos.zip",
+          "size": 197598814,
+          "sha256": "e01ee1fd5b64526d742c982bd75b01de598332a30b2b26f73c2a877126e75718",
+          "exec": [
+            "EQUILIBRIUM.app/Contents/MacOS/EQUILIBRIUM"
+          ]
+        },
+        "windows-x86_64": {
+          "version": "0.14.1",
+          "url": "https://github.com/blackmetaltech/equilibrium/releases/download/v0.14.1/EQUILIBRIUM-v0.14.1-windows.zip",
+          "size": 134167158,
+          "sha256": "c20979f8893be9babd04559793c08d54ae148a274ab7f86099b69f7d3534cf0b",
+          "exec": [
+            "EQUILIBRIUM.exe"
+          ]
+        }
+      },
+      "hero": "assets/hero/equilibrium.webp",
+      "focus": [
+        0.6,
         0.5
       ]
     },
@@ -101,14 +240,49 @@
         "make",
         "run"
       ],
-      "cover": [
-        "../circuits/site/assets/og.jpg"
-      ],
-      "hero": "../circuits/site/assets/ch1.jpg",
+      "hero": "assets/hero/circuits.webp",
       "focus": [
-        0.55,
-        0.6
-      ]
+        0.7,
+        0.5
+      ],
+      "builds": {
+        "linux-x86_64": {
+          "version": "0.7.0",
+          "url": "https://github.com/blackmetaltech/circuits/releases/download/v0.7.0/CIRCUITS-v0.7.0-linux.tar.gz",
+          "size": 97141115,
+          "sha256": "904f9c5fa2547b8a468474a9a37443e98e381c785b3e3ce27f441dad92f3cf2e",
+          "exec": [
+            "node-circuits.sh"
+          ]
+        },
+        "macos-arm64": {
+          "version": "0.7.0",
+          "url": "https://github.com/blackmetaltech/circuits/releases/download/v0.7.0/CIRCUITS-v0.7.0-macos.zip",
+          "size": 159348691,
+          "sha256": "b793e9a9ef12a21e2e642c69e46d03f6bb105e3c2c5cb6f1afa069e411d9f712",
+          "exec": [
+            "CIRCUITS.app/Contents/MacOS/CIRCUITS"
+          ]
+        },
+        "macos-x86_64": {
+          "version": "0.7.0",
+          "url": "https://github.com/blackmetaltech/circuits/releases/download/v0.7.0/CIRCUITS-v0.7.0-macos.zip",
+          "size": 159348691,
+          "sha256": "b793e9a9ef12a21e2e642c69e46d03f6bb105e3c2c5cb6f1afa069e411d9f712",
+          "exec": [
+            "CIRCUITS.app/Contents/MacOS/CIRCUITS"
+          ]
+        },
+        "windows-x86_64": {
+          "version": "0.7.0",
+          "url": "https://github.com/blackmetaltech/circuits/releases/download/v0.7.0/CIRCUITS-v0.7.0-windows.zip",
+          "size": 96025818,
+          "sha256": "cbc6857c612aaf96b2cc1ae195bc73d0e72fdefb21f882a82cefcce410acbd9b",
+          "exec": [
+            "CIRCUITS.exe"
+          ]
+        }
+      }
     },
     {
       "slug": "lenscraft",

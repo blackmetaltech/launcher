@@ -132,12 +132,22 @@ class CatalogTest(Scratch):
         self.assertEqual([(g.slug, g.builds[TARGET].version if g.builds else None) for g in merged],
                          [("a", "2.0.0"), ("b", None)])
 
-    def test_a_game_whose_folder_is_gone_is_not_listed(self):
-        games = catalog.parse_manifest(manifest("a", path="missing", **{"builds": {}}), str(self.dir))
-        self.assertEqual(catalog.listed(games), [])
+    def test_a_game_whose_folder_is_gone_is_still_listed_without_it(self):
+        # A packaged launcher has no source checkouts: every game stays on the shelf, as a download
+        # when it has a build and as "no build yet" when it has not.
+        games = catalog.parse_manifest(json.dumps({"schema": 2, "games": [
+            {"slug": "a", "title": "A", "accent": "#ff7a1a", "path": "missing"}]}), str(self.dir))
+        (a,) = catalog.listed(games)
+        self.assertEqual((a.slug, a.path, a.exec, status(Item(a), TARGET)), ("a", "", (), "unavailable"))
+        games = catalog.parse_manifest(manifest("a", path="missing"), str(self.dir))
+        (a,) = catalog.listed(games)
+        self.assertEqual((a.path, status(Item(a), TARGET)), ("", "install"))
+
+    def test_a_game_whose_folder_is_here_is_played_from_it_not_downloaded(self):
         (self.dir / "here").mkdir()
-        games = catalog.parse_manifest(manifest("a", path="here", **{"builds": {}}), str(self.dir))
-        self.assertEqual(catalog.listed(games), games)
+        games = catalog.parse_manifest(manifest("a", path="here", exec=["run.sh"]), str(self.dir))
+        (a,) = catalog.listed(games)
+        self.assertEqual((a.path, a.builds, status(Item(a), TARGET)), (str(self.dir / "here"), {}, "ready"))
 
     def test_hero_and_focus_are_optional_and_checked(self):
         base = {"slug": "a", "title": "A", "accent": "#ff7a1a", "path": "."}
@@ -161,8 +171,9 @@ class CatalogTest(Scratch):
 
     def test_the_shipped_catalogue_bleeds_only_pictures_with_no_lettering(self):
         games = {g["slug"]: g for g in json.loads((catalog.PACK / "games.json").read_text())["games"]}
-        self.assertNotIn("hero", games["gigawatt"])  # its site picture has in-game labels: framed print
-        self.assertTrue(games["circuits"]["hero"].endswith("circuits/site/assets/ch1.jpg"))
+        self.assertEqual({slug for slug, g in games.items() if g.get("hero")},
+                         {"gigawatt", "spikes", "grid", "loadpath", "equilibrium", "circuits"})  # lenscraft has none
+        self.assertEqual(games["circuits"]["hero"], "assets/hero/circuits.webp")
         for g in games.values():
             if g.get("hero"):
                 self.assertTrue((catalog.PACK / g["hero"]).is_file(), g["slug"])
@@ -193,18 +204,41 @@ class CatalogTest(Scratch):
             self.assertNotIn(g.teaches[-1], ".!", g.slug)
 
     def test_the_shipped_catalogue_reads(self):
-        # Its games are source checkouts beside the launcher. Where they exist (a development
-        # machine) each is ready with a picture; where they do not (a checkout of this repository
-        # alone, or a packaged launcher) each is left out, not shown as missing.
+        # On a development machine the seven source checkouts sit beside the launcher and each is
+        # ready; elsewhere they do not exist, and the same catalogue still lists all seven.
         shipped = catalog.load_manifest()
         self.assertEqual(len({g.slug for g in shipped}), len(shipped))
         self.assertGreaterEqual(len(shipped), 7)
-        for g in shipped:
-            self.assertTrue(g.path, g.slug)
         for g in catalog.listed(shipped):
-            self.assertEqual(status(Item(g), TARGET), "ready", g.slug)
-            self.assertTrue(Item(g).covers(), g.slug)
-        self.assertTrue(all(Path(g.path).is_dir() for g in catalog.listed(shipped)))
+            if g.path:
+                self.assertEqual(status(Item(g), TARGET), "ready", g.slug)
+                self.assertTrue(Item(g).covers(), g.slug)
+
+    def test_a_fresh_install_lists_every_game(self):
+        # The catalogue as a packaged launcher sees it: beside games.json there are no checkouts.
+        elsewhere = self.dir / "pack"
+        elsewhere.mkdir()
+        shutil.copy(catalog.BUNDLED_MANIFEST, elsewhere / "games.json")
+        games = catalog.listed(catalog.load_manifest(elsewhere / "games.json"))
+        self.assertEqual([g.slug for g in games], ["gigawatt", "spikes", "grid", "loadpath", "equilibrium",
+                                                   "circuits", "lenscraft"])
+        released = {"gigawatt", "spikes", "grid", "equilibrium", "circuits"}
+        for target in ("linux-x86_64", "windows-x86_64", "macos-arm64"):
+            for g in games:
+                self.assertEqual(status(Item(g), target), "install" if g.slug in released else "unavailable",
+                                 f"{g.slug} {target}")
+        for g in games:
+            for b in g.builds.values():
+                self.assertRegex(b.url, r"^https://github\.com/blackmetaltech/", g.slug)
+                self.assertTrue(b.exec and len(b.sha256) == 64, g.slug)
+
+    def test_the_shipped_pictures_are_in_the_launcher(self):
+        # Packaged, the launcher has only its own folder: every hero is a file inside it.
+        pack = catalog.PACK.resolve()
+        heroes = {g.slug: Path(g.hero) for g in catalog.load_manifest() if g.hero}
+        self.assertEqual(set(heroes), {"gigawatt", "spikes", "grid", "loadpath", "equilibrium", "circuits"})
+        for slug, hero in heroes.items():
+            self.assertTrue(hero.is_file() and pack in hero.resolve().parents, slug)
 
 
 class LibraryTest(Scratch):
@@ -1039,6 +1073,8 @@ class StageTest(unittest.TestCase):
                     r = rec.rect.toAlignedRect().intersected(bg.rect())
                     if rec.control:
                         r = L.controls[rec.control].intersected(bg.rect())
+                    if r.isEmpty():  # a title wholly off the window: nothing there to read
+                        continue
                     lum = scene.p95_luminance(bg, r)
                     self.assertLessEqual(lum, TEXT_ON_PICTURE_MAX_L, (slug, size, rec.kind, rec.text, round(lum, 3)))
 
@@ -1073,7 +1109,7 @@ class StageTest(unittest.TestCase):
     def test_6_outside_the_pictures_only_black_bone_the_accent_and_the_fault_colour(self):
         from PySide6.QtGui import QColor
         from blackmetal.ui import theme
-        for slug, state in (("equilibrium", "installed"), ("equilibrium", "error"), ("lenscraft", "installed")):
+        for slug, state in (("lenscraft", "installed"), ("lenscraft", "error"), ("lenscraft", "update")):
             self.rig.reset()
             self.rig.put(slug, state)
             self.rig.select(slug)
@@ -1275,12 +1311,12 @@ class StageTest(unittest.TestCase):
     # -- what the window does ---------------------------------------------------------------------------
     def test_the_first_hero_is_the_games_own_art_by_the_kind_of_art_it_has(self):
         modes = {slug: self.s.art_of[slug][0] for slug in self.slugs}
-        self.assertEqual(modes, {"gigawatt": "print", "grid": "bleed", "circuits": "bleed", "spikes": "print",
-                                 "loadpath": "print", "equilibrium": "print", "lenscraft": "print"})
+        self.assertEqual(modes, {"gigawatt": "bleed", "grid": "bleed", "circuits": "bleed", "spikes": "bleed",
+                                 "loadpath": "bleed", "equilibrium": "bleed", "lenscraft": "print"})
         self.rig.select("grid")
         sc = self.s.request_scene(self.s.selected())
         self.assertEqual(sc.mode, "bleed")
-        self.rig.select("spikes")
+        self.rig.select("lenscraft")
         sc = self.s.request_scene(self.s.selected())
         self.assertEqual(sc.mode, "print")
         self.assertIsNotNone(sc.print)
@@ -1384,9 +1420,8 @@ class StageTest(unittest.TestCase):
     def test_the_item_gives_its_thumb_point_the_catalogue_thumb_then_the_hero_focus_then_the_middle(self):
         by = {i.slug: i for i in self.s.items}
         self.assertEqual(by["lenscraft"].thumb(), "whole")
-        self.assertEqual(by["equilibrium"].thumb()[0], 0.0)
-        self.assertEqual(by["grid"].thumb(), by["grid"].focus())
-        self.assertEqual(by["spikes"].thumb(), (0.5, 0.5))
+        for slug in ("equilibrium", "grid", "spikes"):  # a hero is the tile's picture too, kept at its focus
+            self.assertEqual(by[slug].thumb(), by[slug].focus(), slug)
 
     def test_no_thumbnail_is_a_black_box(self):
         from blackmetal.ui import scene

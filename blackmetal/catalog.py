@@ -17,7 +17,8 @@ A manifest is JSON:
 
 `exec` is the command to start the installed game, relative to its install folder. A game with
 `path` instead of `builds` lives in that folder already (source checkouts on a development
-machine); it is listed only while the folder exists.
+machine); where that folder exists the game is played from it, where it does not the game
+is listed as a download (if it has `builds`) or as not released yet.
 
 Covers and `url` are resolved against the manifest's own location, so a manifest works from a
 file and from a web address alike.
@@ -25,7 +26,7 @@ file and from a web address alike.
 import json
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 from urllib.request import Request, urlopen
@@ -187,5 +188,14 @@ def merge(*catalogues):
 
 
 def listed(games):
-    """The games to show: a game that lives in a folder is dropped when the folder is gone."""
-    return [g for g in games if not g.path or Path(g.path).is_dir()]
+    """The games to show. A game with a folder that is here is played from it, and its builds are
+    left alone (a development machine). A game whose folder is not here (a packaged launcher) is
+    kept without it: a download when it has a build, "no build yet" when it has not."""
+    out = []
+    for g in games:
+        if g.path and Path(g.path).is_dir():
+            g = replace(g, builds={})
+        elif g.path:
+            g = replace(g, path="", exec=())
+        out.append(g)
+    return out

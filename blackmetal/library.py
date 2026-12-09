@@ -88,7 +88,7 @@ class Item:
         here = self.dir()
         return ([str(Path(here) / c) for c in self.descriptor().get("cover") or ()] +
                 [str(Path(here) / name) for name in COVER_NAMES] if here else []) + \
-            list(self.game.cover if self.game else ())
+            list(self.game.cover if self.game else ()) + ([self.game.hero] if self.game and self.game.hero else [])
 
     def hero(self):
         """The picture that fills the window for this game, or None: a catalogue `hero` that is a
