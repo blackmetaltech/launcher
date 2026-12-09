@@ -387,9 +387,17 @@ class Stage(QWidget):
         if key == "primary" and b.isVisible() and b.width() != r.width() and self.motion != "off" and b.width() > 0:
             old = b.geometry()
             self.anim.go("pw", float(old.width()), float(r.width()), 160,
-                         lambda w, b=b, r=r: b.setGeometry(r.x(), r.y(), round(w), r.height()), "out", "move")
+                         lambda w, b=b, r=r: self.set_primary_width(b, r, w), "out", "move")
         else:
             b.setGeometry(r)
+
+    pw_shift = 0.0  # how far the buttons right of the primary still are from where the layout puts them
+
+    def set_primary_width(self, b, r, w):
+        """One step of the primary's change of width: its neighbours slide with its right edge."""
+        self.pw_shift = w - r.width()
+        b.setGeometry(r.x(), r.y(), round(w), r.height())
+        self.apply_liner()
 
     def drive_track(self, b, view):
         if view.fraction is not None:
@@ -415,7 +423,8 @@ class Stage(QWidget):
                 a, dy = self.line_alpha[grp] * self.liner_mix, self.line_dy[grp] + self.liner_rise * 10 * self.m.s
                 b.alpha = a
                 if not (key == "primary" and self.anim.items.get("pw")):
-                    b.move(rect.x(), round(rect.y() + dy))
+                    shift = self.pw_shift if key != "primary" and self.anim.items.get("pw") else 0.0
+                    b.move(round(rect.x() + shift), round(rect.y() + dy))
             else:  # the top bar and the notice come in with the rail
                 b.alpha = self.rail_alpha
 

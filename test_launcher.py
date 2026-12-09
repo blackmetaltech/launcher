@@ -1524,6 +1524,39 @@ class StageTest(unittest.TestCase):
             s.liner_mix, s.liner_rise, s.blend, s.prev = 1.0, 0.0, 1.0, None
             self.rig.settle()
 
+    def test_the_buttons_beside_the_primary_move_with_it_while_it_narrows(self):
+        s, rig = self.s, self.rig
+        s.motion = s.anim.motion = "full"
+        rig.put("spikes", "installing")
+        rig.select("spikes")
+        t = [s.anim.clock() + 5]
+        s.anim.clock = lambda: t[0]
+        try:
+            for _ in range(40):
+                t[0] += 0.016
+                s.anim.tick(t[0])
+            rig.c.busy.clear()
+            rig.install("spikes")
+            rig.c.changed.emit()
+            gaps = []
+            for _ in range(30):
+                t[0] += 0.016
+                s.anim.tick(t[0])
+                p, f = s.buttons["primary"], s.buttons["folder"]
+                if f.isVisible():
+                    gaps.append(f.x() - (p.x() + p.width()))
+            self.assertTrue(gaps and min(gaps) >= 0, gaps)  # never over its neighbour
+            self.assertGreater(max(gaps) - min(gaps) + 1, 0)
+            final = s.lay.controls["folder"].x() - (s.lay.controls["primary"].right() + 1)
+            self.assertEqual(gaps[-1], final)  # and at rest exactly where the layout puts it
+        finally:
+            s.anim.clock = __import__("time").monotonic
+            s.motion = s.anim.motion = "off"
+            s.anim.items.clear()
+            s.anim.loops.clear()
+            s.liner_mix, s.liner_rise, s.blend, s.prev = 1.0, 0.0, 1.0, None
+            rig.settle()
+
     def test_a_crossfade_retargets_instead_of_stacking(self):
         s = self.s
         s.motion = s.anim.motion = "full"
