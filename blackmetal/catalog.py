@@ -8,6 +8,9 @@ A manifest is JSON:
          "cover": ["covers/grid.jpg"],            # relative to the manifest; or http(s) URLs
          "hero": "covers/grid-hero.jpg",          # optional: a picture with no menu, HUD or lettering
          "focus": [0.66, 0.4],                    # optional: the point of `hero` to keep in view
+         "thumb": [0.0, 0.5],                     # optional: the point of the cover a rail tile keeps in
+                                                  #   view, or "whole" for a very wide picture (default:
+                                                  #   `focus` when there is a hero, else the middle)
          "builds": {"linux-x86_64": {"version": "1.19.0", "url": "grid-1.19.0-linux.zip",
                                      "size": 12345678, "sha256": "<64 hex>",
                                      "exec": ["grid"]}}}]}
@@ -74,6 +77,7 @@ class Game:
     cover: tuple = ()  # picture files or URLs; the first one that loads is shown
     hero: str = ""  # a picture fit to fill the window (no menus, no lettering); empty: show the cover whole
     focus: tuple = DEFAULT_FOCUS  # the point of `hero`, 0..1 across and down, that stays in view
+    thumb: object = None  # the rail tile's crop: (x, y), "whole", or None for the default
     path: str = ""  # set for a game that lives in a folder already
     exec: tuple = ()  # its start command, relative to `path`
     builds: dict = field(default_factory=dict)  # target -> Build
@@ -103,19 +107,35 @@ def parse_game(entry, base=""):
         teaches=entry.get("teaches", ""), note=entry.get("note", ""),
         cover=tuple(_locate(c, base) for c in entry.get("cover") or ()),
         hero=_locate(entry["hero"], base) if entry.get("hero") else "", focus=_focus(entry, where),
+        thumb=_thumb(entry, where),
         path=str(Path(base) / entry["path"]) if entry.get("path") and base else entry.get("path", ""),
         exec=tuple(entry.get("exec") or ()), builds=builds)
+
+
+def _point(value):
+    ok = (isinstance(value, (list, tuple)) and len(value) == 2
+          and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in value))
+    return (float(value[0]), float(value[1])) if ok else None
 
 
 def _focus(entry, where):
     focus = entry.get("focus")
     if focus is None:
         return DEFAULT_FOCUS
-    ok = (isinstance(focus, (list, tuple)) and len(focus) == 2
-          and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in focus))
-    if not ok:
+    point = _point(focus)
+    if point is None:
         raise ManifestError(f"{where}: focus is [x, y], each between 0 and 1")
-    return (float(focus[0]), float(focus[1]))
+    return point
+
+
+def _thumb(entry, where):
+    thumb = entry.get("thumb")
+    if thumb is None or thumb == "whole":
+        return thumb
+    point = _point(thumb)
+    if point is None:
+        raise ManifestError(f'{where}: thumb is [x, y], each between 0 and 1, or "whole"')
+    return point
 
 
 def is_source_checkout():

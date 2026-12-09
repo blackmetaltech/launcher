@@ -369,7 +369,8 @@ class Controller(QObject):
             text = json.dumps({"schema": catalog.SCHEMA, "games": [
                 {**{"slug": g.slug, "title": g.title, "accent": g.accent, "teaches": g.teaches,
                     "note": g.note, "cover": list(g.cover),
-                    **({"hero": g.hero, "focus": list(g.focus)} if g.hero else {})},
+                    **({"hero": g.hero, "focus": list(g.focus)} if g.hero else {}),
+                    **({"thumb": g.thumb if g.thumb == "whole" else list(g.thumb)} if g.thumb else {})},
                  **({"path": g.path, "exec": list(g.exec)} if g.path else
                     {"builds": {t: {"version": b.version, "url": b.url, "exec": list(b.exec),
                                     "size": b.size, "sha256": b.sha256}

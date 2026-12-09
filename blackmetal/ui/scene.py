@@ -333,11 +333,12 @@ class Art(QObject):
             self.sources[path] = load_source(path)
         return self.sources[path]
 
-    def thumb(self, path, w, h, dpr=1.0):
-        """The rail picture of a game at tile size, 16:9 cropped; None while it loads."""
-        key = ("thumb", path, w, h, dpr)
+    def thumb(self, path, w, h, dpr=1.0, point=(0.5, 0.5)):
+        """The rail picture of a game at tile size, 16:9 cropped around `point` (or "whole"); None while it loads."""
+        point = point if point == "whole" else tuple(point)
+        key = ("thumb", path, w, h, dpr, point)
         if key not in self.thumbs and key not in self.pending:
-            self._run(key, lambda: _crop(self.source(path), w, h, dpr))
+            self._run(key, lambda: _crop(self.source(path), w, h, dpr, point))
         return self.thumbs.get(key)
 
     def plate_thumb(self, slug, title, accent, w, h, dpr=1.0):
@@ -472,13 +473,29 @@ def lift_dark(img, floor=THUMB_FLOOR, passes=3):
     return img
 
 
-def _crop(src, w, h, dpr):
+def _crop(src, w, h, dpr, point=(0.5, 0.5)):
+    """A tile's picture at w x h: the source cropped to the tile's shape around `point` (0..1 across and
+    down; the crop is kept inside the picture), or, for point == "whole", the whole picture fitted inside
+    on black."""
     if src is None:
         return None
-    k = max(w * dpr / src.width(), h * dpr / src.height())
+    tw, th = round(w * dpr), round(h * dpr)
+    if point == "whole":
+        k = min(tw / src.width(), th / src.height())
+        small = src.scaled(max(1, round(src.width() * k)), max(1, round(src.height() * k)),
+                           Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        small = lift_dark(small.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied))  # judged without the bars
+        out = canvas(tw, th, 1.0, "#000000")
+        p = QPainter(out)
+        p.drawImage((tw - small.width()) // 2, (th - small.height()) // 2, small)
+        p.end()
+        out.setDevicePixelRatio(dpr)
+        return out
+    k = max(tw / src.width(), th / src.height())
     scaled = src.scaled(max(1, round(src.width() * k)), max(1, round(src.height() * k)),
                         Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-    x, y = (scaled.width() - round(w * dpr)) // 2, (scaled.height() - round(h * dpr)) // 2
-    out = lift_dark(scaled.copy(x, y, round(w * dpr), round(h * dpr)))
+    x = round(clamp(point[0] * scaled.width() - tw / 2, 0, scaled.width() - tw))
+    y = round(clamp(point[1] * scaled.height() - th / 2, 0, scaled.height() - th))
+    out = lift_dark(scaled.copy(x, y, tw, th))
     out.setDevicePixelRatio(dpr)
     return out

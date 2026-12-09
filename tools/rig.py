@@ -39,8 +39,13 @@ def fixture(workdir, strip_art=(), teaches=None):
         entry["cover"] = [str((base / c).resolve()) for c in g.get("cover", [])]
         if g.get("hero"):
             entry["hero"], entry["focus"] = str((base / g["hero"]).resolve()), g["focus"]
-        if g["slug"] in strip_art:
-            entry["cover"], entry.pop("hero", None), entry.pop("focus", None)
+        if g.get("thumb") is not None:
+            entry["thumb"] = g["thumb"]
+        if g["slug"] in strip_art:  # a game with no picture at all
+            entry["cover"] = []
+            entry.pop("hero", None)
+            entry.pop("focus", None)
+            entry.pop("thumb", None)
         if teaches and g["slug"] in teaches:
             entry["teaches"] = teaches[g["slug"]]
         entry["builds"] = {TARGET: {"version": "1.19.0", "url": f"{g['slug']}-1.19.0.zip", "sha256": "0" * 64,

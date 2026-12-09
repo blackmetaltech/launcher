@@ -88,6 +88,10 @@
       "cover": [
         "../equilibrium/.work/shots-f8e/title.png",
         "../equilibrium/eq-v014/site/assets/shots/title.jpg"
+      ],
+      "thumb": [
+        0,
+        0.5
       ]
     },
     {
@@ -123,7 +127,8 @@
       ],
       "cover": [
         "../lenscraft/godot/splash.png"
-      ]
+      ],
+      "thumb": "whole"
     }
   ]
 }

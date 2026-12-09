@@ -720,7 +720,7 @@ class Stage(QWidget):
         lift = self.lift.get(slug, 1.0 if sel else 0.0)
         tw, th = m.tile
         path = self.art_of[slug][1]
-        pix = self.art.thumb(path, tw, th, self.dpr) if path else self.art.plate_thumb(
+        pix = self.art.thumb(path, tw, th, self.dpr, item.thumb()) if path else self.art.plate_thumb(
             slug, item.title(), item.accent(), tw, th, self.dpr)
         if pix is None:
             pix = self.art.plate_thumb(slug, item.title(), item.accent(), tw, th, self.dpr)

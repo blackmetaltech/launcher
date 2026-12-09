@@ -150,6 +150,23 @@ class CatalogTest(Scratch):
             with self.assertRaises(catalog.ManifestError, msg=bad):
                 catalog.parse_game({**base, "focus": bad}, str(self.dir))
 
+    def test_thumb_is_optional_a_point_or_whole_and_checked(self):
+        base = {"slug": "a", "title": "A", "accent": "#ff7a1a", "path": "."}
+        self.assertIsNone(catalog.parse_game(base, str(self.dir)).thumb)
+        self.assertEqual(catalog.parse_game({**base, "thumb": [0, 0.5]}, str(self.dir)).thumb, (0.0, 0.5))
+        self.assertEqual(catalog.parse_game({**base, "thumb": "whole"}, str(self.dir)).thumb, "whole")
+        for bad in ([0.5], [0.5, 1.5], "centre", [True, 0.5], 3):
+            with self.assertRaises(catalog.ManifestError, msg=bad):
+                catalog.parse_game({**base, "thumb": bad}, str(self.dir))
+
+    def test_a_catalogue_kept_for_offline_starts_keeps_the_thumb(self):
+        game = catalog.parse_game({"slug": "a", "title": "A", "accent": "#ff7a1a", "path": ".", "thumb": [0.1, 0.5]},
+                                  str(self.dir))
+        c = Controller(self.dir / "home", "http://127.0.0.1:9/none.json")
+        c.save_catalogue([game])
+        again = json.loads((self.dir / "home" / "catalogue.json").read_text())["games"][0]
+        self.assertEqual(again["thumb"], [0.1, 0.5])
+
     def test_a_hero_that_is_not_on_this_machine_is_not_offered(self):
         write(self.dir / "art" / "h.jpg", "x")
         game = catalog.parse_game({"slug": "a", "title": "A", "accent": "#ff7a1a", "path": ".",
@@ -1252,7 +1269,7 @@ class StageTest(unittest.TestCase):
             self.rig.select(slug)
             i = s.index()
             frame = s.grab().toImage()
-            thumb = s.art.thumb(s.art_of[slug][1], *s.m.tile, s.dpr).toImage()
+            thumb = s.art.thumb(s.art_of[slug][1], *s.m.tile, s.dpr, s.selected().thumb()).toImage()
             win = self.tile_window(i)
             r = s.tile_rect(i)
             from PySide6.QtCore import QRect
@@ -1272,18 +1289,43 @@ class StageTest(unittest.TestCase):
                 continue  # scrolled out of sight
             from PySide6.QtCore import QRect
             win = self.tile_window(i)
-            thumb = s.art.thumb(s.art_of[item.slug][1], *s.m.tile, s.dpr).toImage()
+            thumb = s.art.thumb(s.art_of[item.slug][1], *s.m.tile, s.dpr, item.thumb()).toImage()
             same = thumb.copy(QRect(win.x() - round(r.x()), win.y() - round(r.y()), win.width(), win.height()))
             shown, raw = self.mean_lum(frame.copy(win)), self.mean_lum(same)
             # black at DIM over the picture: linear light falls by about the same share
             expected = raw * (1 - model.DIM) ** 2.2
             self.assertAlmostEqual(shown, expected, delta=0.01 + 0.1 * raw, msg=(item.slug, shown, raw))
 
+    def test_a_tile_crops_around_its_thumb_point_or_shows_the_whole_picture(self):
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from blackmetal.ui import scene
+        src = QImage(400, 100, QImage.Format.Format_ARGB32_Premultiplied)
+        p = QPainter(src)
+        p.fillRect(0, 0, 200, 100, QColor("#d03030"))
+        p.fillRect(200, 0, 200, 100, QColor("#3030d0"))
+        p.end()
+        left = scene._crop(src, 160, 90, 1.0, (0.0, 0.5))
+        right = scene._crop(src, 160, 90, 1.0, (1.0, 0.5))
+        self.assertEqual(left.pixelColor(150, 45).name(), "#d03030")
+        self.assertEqual(right.pixelColor(10, 45).name(), "#3030d0")
+        centre = scene._crop(src, 160, 90, 1.0, (0.5, 0.5))
+        self.assertEqual((centre.pixelColor(10, 45).name(), centre.pixelColor(150, 45).name()), ("#d03030", "#3030d0"))
+        whole = scene._crop(src, 160, 90, 1.0, "whole")
+        self.assertEqual((whole.pixelColor(5, 45).name(), whole.pixelColor(155, 45).name()), ("#d03030", "#3030d0"))
+        self.assertEqual(whole.pixelColor(80, 2).name(), "#000000")  # the bars above and below it
+
+    def test_the_item_gives_its_thumb_point_the_catalogue_thumb_then_the_hero_focus_then_the_middle(self):
+        by = {i.slug: i for i in self.s.items}
+        self.assertEqual(by["lenscraft"].thumb(), "whole")
+        self.assertEqual(by["equilibrium"].thumb()[0], 0.0)
+        self.assertEqual(by["grid"].thumb(), by["grid"].focus())
+        self.assertEqual(by["spikes"].thumb(), (0.5, 0.5))
+
     def test_no_thumbnail_is_a_black_box(self):
         from blackmetal.ui import scene
         s = self.s
         for item in s.items:
-            raw = s.art.thumb(s.art_of[item.slug][1], *s.m.tile, s.dpr).toImage()
+            raw = s.art.thumb(s.art_of[item.slug][1], *s.m.tile, s.dpr, item.thumb()).toImage()
             self.assertGreaterEqual(self.mean_lum(raw), scene.THUMB_FLOOR - 0.005, item.slug)
 
     def test_lifting_a_dark_picture_stops_at_the_floor_and_leaves_a_bright_one_alone(self):

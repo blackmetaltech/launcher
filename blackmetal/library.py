@@ -99,6 +99,14 @@ class Item:
     def focus(self):
         return self.game.focus if self.game else DEFAULT_FOCUS
 
+    def thumb(self):
+        """What a rail tile keeps of the cover: "whole", or the (x, y) point at the centre of the crop. The
+        catalogue's `thumb`, else the hero's focus point, else the middle."""
+        game = self.game
+        if game and game.thumb is not None:
+            return game.thumb
+        return game.focus if game and game.hero else (0.5, 0.5)
+
     def installed_version(self):
         return self.record.version if self.record else ""
 
