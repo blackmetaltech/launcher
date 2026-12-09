@@ -89,9 +89,9 @@ def main():
     wanted = lambda name: args.only in name
     made = []
 
-    def save(rig, name):
+    def save(rig, name, settle=True):
         if wanted(name):
-            rig.snap(out / name)
+            rig.snap(out / name, settle)
             made.append(name)
 
     n = [0]
@@ -203,7 +203,7 @@ def main():
         step = stepped(rig)
         rig.s.select("grid")
         step(160)  # the old liner is out at 90 ms, the new one is rising: about 40 % of the way
-        save(rig, "23-crossfade-160.png")
+        save(rig, "23-crossfade-160.png", settle=False)
         rig.close()
     if wanted("24-reduced.png"):
         rig = fresh(motion="reduced")

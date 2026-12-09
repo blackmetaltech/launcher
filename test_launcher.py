@@ -1489,6 +1489,41 @@ class StageTest(unittest.TestCase):
             s.liner_mix, s.liner_rise, s.blend, s.prev = 1.0, 0.0, 1.0, None
             self.rig.settle()
 
+    def test_the_buttons_fade_and_rise_with_the_liner_and_end_fully_visible(self):
+        s = self.s
+        s.motion = s.anim.motion = "full"
+        self.rig.install("gigawatt")
+        self.rig.install("grid")
+        self.rig.select("gigawatt")
+        s.last_change = -1e9
+        t = [s.anim.clock() + 5]
+        s.anim.clock = lambda: t[0]
+        b = s.buttons["primary"]
+        try:
+            for _ in range(40):  # let anything left from the set-up run out
+                t[0] += 0.016
+                s.anim.tick(t[0])
+            self.assertEqual(b.alpha, 1.0)
+            s.select("grid")
+            seen = []
+            for ms in range(0, 400, 16):
+                t[0] += 0.016
+                s.anim.tick(t[0])
+                seen.append((ms, b.alpha, s.liner_mix))
+            self.assertLess(min(a for _, a, _ in seen), 0.2, seen)  # it went out with the old liner
+            self.assertTrue(all(abs(a - m) < 1e-6 or a <= 1.0 for _, a, m in seen))
+            mid = [a for ms, a, _ in seen if 100 <= ms <= 200]
+            self.assertTrue(any(0.0 < a < 1.0 for a in mid), seen)  # and came back in step with the new one
+            self.assertEqual(b.alpha, 1.0)  # at rest it is fully there
+            self.assertTrue(b.isVisible())
+        finally:
+            s.anim.clock = __import__("time").monotonic
+            s.motion = s.anim.motion = "off"
+            s.anim.items.clear()
+            s.anim.loops.clear()
+            s.liner_mix, s.liner_rise, s.blend, s.prev = 1.0, 0.0, 1.0, None
+            self.rig.settle()
+
     def test_a_crossfade_retargets_instead_of_stacking(self):
         s = self.s
         s.motion = s.anim.motion = "full"

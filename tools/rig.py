@@ -133,8 +133,11 @@ class Rig:
         self.s.select(slug)
         self.settle()
 
-    def snap(self, path):
-        self.settle()
+    def snap(self, path, settle=True):
+        """Save what the stage paints now. `settle` first lets the controller announce itself, which lays the
+        liner out again; a shot of the middle of an animation must not (settle=False)."""
+        if settle:
+            self.settle()
         img = self.s.grab().toImage()
         img.save(str(path))
         return img

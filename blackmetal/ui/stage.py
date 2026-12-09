@@ -270,14 +270,19 @@ class Stage(QWidget):
 
     def set_liner_mix(self, v):
         self.liner_mix = v
+        self.apply_liner()  # the real buttons follow the liner's fade
 
     liner_pending = False  # a change of game is fading the old liner out; the new one is not laid out yet
+
+    def set_liner_rise(self, v):
+        self.liner_rise = v
+        self.apply_liner()
 
     def liner_swap(self):
         self.liner_pending = False
         self.relayout()
         self.liner_rise = 1.0
-        self.anim.go("rise", 1.0, 0.0, 180, lambda v: setattr(self, "liner_rise", v), "out", "move")
+        self.anim.go("rise", 1.0, 0.0, 180, self.set_liner_rise, "out", "move")
         self.anim.go("liner", 0.0, 1.0, 180, self.set_liner_mix, "out", "fade")
 
     def step(self, d):
