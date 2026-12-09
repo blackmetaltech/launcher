@@ -110,9 +110,12 @@ catalogue entry with a build looks like this:
 - `sha256` is required: a file that does not match is discarded.
 
 An entry may instead have `path` (a folder relative to the catalogue) and `exec`, for a game that
-lives in a folder already: the source checkouts on a development machine. Such a game is listed
-only while its folder exists. The shipped `games.json` holds the seven games of this repository
-that way.
+lives in a folder already: the source checkouts on a development machine. Where that folder
+exists the game is played from it; where it does not, the game is listed anyway, as a download when
+it also has `builds` and as "no build yet" when it has none. The shipped `games.json` lists the
+seven games that way, with the release assets of the five that have been released (GIGAWATT, SPIKE,
+GRID, EQUILIBRIUM, CIRCUITS); LOADPATH and LENSCRAFT have none yet. A new release of a game is a
+new `builds` entry in `games.json`.
 
 ### A game folder that describes itself
 
@@ -132,7 +135,7 @@ starts the first of `run`, `start`, `play`, `launch` it finds (`.sh` on Linux an
 
 One painted stage: the selected game's picture, its liner notes and a rail of the other games. Games with a `hero` image in `games.json` (with an optional `focus` point, `[x, y]` from 0 to 1) get it full-bleed; the rest get their cover shown whole on a generated plate. A rail tile crops around `thumb` (`[x, y]`, or `"whole"` for a very wide picture; default: the hero's `focus`, else the middle).
 
-GIGAWATT has no `hero` for now: its site picture carries in-game labels, so it is shown as a framed print until a clean capture exists (see `_comment` in `games.json`). CIRCUITS uses the 1280 x 720 bench render `ch1.jpg` from its site assets, the sharpest clean picture there is.
+Six games have a 3840 x 2160 `hero` (WebP in `assets/hero/`, shipped inside the launcher; the rail tile crops the same picture). LENSCRAFT has none yet and shows its cover whole on a generated plate. Over a light picture (SPIKE) the scrims go darker so the text stays readable.
 
 Keys: Left/Right move along a row, Up/Down move between the top bar, the buttons and the rail, Enter or Space acts, Esc goes back to the rail, F5 checks for updates, Menu opens More.
 
