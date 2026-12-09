@@ -5,18 +5,31 @@ import os
 import shutil
 import sys
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from . import MANIFEST_URL, NAME, VERSION
+from . import CATALOGUE_LIVE, MANIFEST_URL, NAME, VERSION
 from . import catalog, platform as _platform, process
 from .catalog import PACK, listed, merge
 from .download import install as put_in_place
 from .download import fetch
 from .library import Item, Library
 from .registry import AppEntry, Registry, LAUNCHER
+from .settings import Settings
+
+
+def reason(error, url=""):
+    """The technical reason a catalogue could not be read, for a tooltip and the log: never for the
+    line the player reads."""
+    from urllib.error import HTTPError, URLError
+    if isinstance(error, HTTPError):
+        return f"HTTP {error.code}, {url}"
+    if isinstance(error, URLError):
+        return f"{error.reason}, {url}"
+    return f"{type(error).__name__}: {error}, {url}"
 
 
 def launcher_argv():
@@ -35,12 +48,14 @@ def launcher_argv():
 class Controller(QObject):
     changed = Signal()  # the tiles, or one tile's state, are other than they were
     progress = Signal(str, float, str)  # slug, 0..1, what is happening
-    failed = Signal(str, str)  # slug, why something did not work
+    failed = Signal(str, str)  # slug, why something did not work: the technical text, for the log and the command line
+    checked = Signal(bool, str)  # the catalogue was read (True), or not (False, why)
 
     def __init__(self, home=None, manifest_url=None, target=None):
         super().__init__()
         self.home = Path(home or _platform.home())
         self.manifest_url = manifest_url or os.environ.get("BLACKMETAL_MANIFEST") or MANIFEST_URL
+        self.auto_check = bool(manifest_url or os.environ.get("BLACKMETAL_MANIFEST")) or CATALOGUE_LIVE
         self.target = target or _platform.target()
         self.library = Library(self.home)
         self.registry = Registry(self.home)
@@ -53,38 +68,85 @@ class Controller(QObject):
         self.processes = {}  # slug -> GameProcess
         self.busy = {}  # slug -> [progress 0..1, what is being done]
         self.tried_covers = set()
+        self.errors = {}  # slug -> (kind, plain sentence), until the player acts on that game again
+        self.notice = None  # why the published catalogue was not reached, or None
+        self.checking = False
+        self.settings = Settings(self.home)
         self.timer = QTimer(self, interval=250, timeout=self._poll)
         self.timer.start()
         self.progress.connect(self.set_progress)
+        self.checked.connect(self._checked)
 
     # -- what is listed --------------------------------------------------------
     def load(self):
         """The games shipped with the launcher, at once; the published catalogue after, in the
-        background. A catalogue that cannot be read leaves the shipped one in place."""
+        background (when its address is live). A catalogue that cannot be read leaves the shipped
+        one in place."""
         try:
             self.bundled = catalog.load_manifest()
         except (OSError, catalog.ManifestError) as e:
+            self.log(f"The shipped catalogue could not be read: {e}")
             self.failed.emit("", f"The shipped catalogue could not be read: {e}")
         self.catalogue = listed(self.bundled)
         self.changed.emit()
-        self.refresh()
+        if self.auto_check:
+            self.refresh()
         self.sync_registry()
 
     def refresh(self):
         """Fetch the published catalogue. A game listed there replaces the shipped listing."""
+        if self.checking:
+            return
+        self.checking = True
+        self.changed.emit()
+
         def work():
             try:
                 if urlparse(self.manifest_url).scheme in ("http", "https"):
                     published = catalog.fetch_manifest(self.manifest_url)
                 else:
                     published = catalog.load_manifest(self.manifest_url)
-            except Exception as e:  # any network or format problem is one message to the user
-                self.failed.emit("", f"Could not read the catalogue: {e}")
+            except Exception as e:  # any network or format problem is one notice to the user
+                self.checked.emit(False, reason(e, self.manifest_url))
                 return
             self.catalogue = listed(merge(self.bundled, published))
             self.save_catalogue(published)
-            self.changed.emit()
+            self.checked.emit(True, "")
         threading.Thread(target=work, daemon=True).start()
+
+    def _checked(self, ok, why):
+        self.checking = False
+        self.notice = None if ok else why
+        if not ok:
+            self.log(f"Catalogue not reached: {why}")
+            self.failed.emit("", f"Could not read the catalogue: {why}")
+        self.changed.emit()
+
+    def log(self, text):
+        """A line in the launcher's own log, with the time: where the technical reasons go."""
+        try:
+            self.logs.mkdir(parents=True, exist_ok=True)
+            with open(self.logs / "launcher.log", "a") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+        except OSError:
+            pass
+
+    def fail(self, slug, kind, error):
+        """A game's action did not work: a plain sentence for the player (kept until they act on
+        that game again), the technical text for the log and the command line."""
+        from .ui.model import plain_error
+        self.errors[slug] = (kind, plain_error(kind, error))
+        self.log(f"{slug}: {kind} failed: {type(error).__name__}: {error}")
+        self.failed.emit(slug, str(error))
+
+    def played(self):
+        return self.settings.get("played", {})
+
+    def relocate(self, slug, folder):
+        self.errors.pop(slug, None)
+        self.library.relocate(slug, folder)
+        self.sync_registry()
+        self.changed.emit()
 
     def items(self):
         """Every tile: the catalogue, each with what is installed of it, then the games added by hand."""
@@ -128,7 +190,7 @@ class Controller(QObject):
             self.covers.mkdir(parents=True, exist_ok=True)
             fetch(url, self._cover_cache(item, url), timeout=15)
         except Exception as e:
-            self.failed.emit(item.slug, f"Cover could not be downloaded: {e}")
+            self.log(f"{item.slug}: cover could not be downloaded: {e}")
         self.changed.emit()
 
     # -- installing ------------------------------------------------------------
@@ -139,6 +201,7 @@ class Controller(QObject):
         if not build or slug in self.busy or self.running(slug):
             return
         game, dest = item.game, self.games_dir / slug
+        self.errors.pop(slug, None)
         archive = self.downloads / os.path.basename(urlparse(build.url).path)
 
         def report(done, total):
@@ -159,6 +222,7 @@ class Controller(QObject):
         item = self.item(slug)
         if not item or self.running(slug) or slug in self.busy:
             return
+        self.errors.pop(slug, None)
         managed = bool(item.record and item.record.kind == "managed")
         self.library.remove(slug)
         self.processes.pop(slug, None)
@@ -172,6 +236,7 @@ class Controller(QObject):
         item = self.item(slug)
         if not item or self.running(slug) or slug in self.busy:
             return
+        self.errors.pop(slug, None)
         self.library.remove(slug)
         self.sync_registry()
         self.changed.emit()
@@ -190,7 +255,7 @@ class Controller(QObject):
             try:
                 work()
             except Exception as e:
-                self.failed.emit(key, str(e))
+                self.fail(key, "install", e)
             finally:
                 self.busy.pop(key, None)
                 self.changed.emit()
@@ -235,6 +300,7 @@ class Controller(QObject):
                 self.registry.sync(entries)
             except Exception as e:
                 error.append(e)
+                self.log(f"The application menu could not be updated: {e}")
                 self.failed.emit("", f"The application menu could not be updated: {e}")
         thread = threading.Thread(target=work, daemon=True)
         thread.start()
@@ -246,19 +312,22 @@ class Controller(QObject):
     # -- running ---------------------------------------------------------------
     def start(self, slug):
         item = self.item(slug)
-        if not item or self.running(slug) or slug in self.busy:
+        if not item or not item.playable() or self.running(slug) or slug in self.busy:
             return
         command = item.command()
+        self.errors.pop(slug, None)
         try:
             self.processes[slug] = process.launch(command, item.dir(), self.log_of(slug))
+            self.settings.set("played", {**self.played(), slug: time.time()})
         except OSError as e:
-            self.failed.emit(slug, f"Could not start: {e}")
+            self.fail(slug, "start", e)
         self.changed.emit()
 
     def stop(self, slug):
         proc = self.processes.get(slug)
         if not proc:
             return
+        self.errors.pop(slug, None)
         del self.processes[slug]
 
         def work():
@@ -308,6 +377,7 @@ class Controller(QObject):
             tmp.write_text(text)
             tmp.replace(self.home / "catalogue.json")
         except OSError as e:
+            self.log(f"The catalogue could not be kept: {e}")
             self.failed.emit("", f"The catalogue could not be kept: {e}")
 
 

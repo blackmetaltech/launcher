@@ -213,6 +213,14 @@ class Library:
         self.save()
         return record
 
+    def relocate(self, slug, folder):
+        """Point a game whose folder moved at its new one."""
+        record = self.records.get(slug)
+        if record:
+            record.dir = str(Path(folder).resolve())
+            self.save()
+        return record
+
     def remove(self, slug):
         self.records.pop(slug, None)
         self.save()

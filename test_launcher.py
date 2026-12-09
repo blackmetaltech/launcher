@@ -18,7 +18,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from blackmetal import NAME, catalog, download, platform as _platform, process, registry  # noqa: E402
 from blackmetal.app import Controller  # noqa: E402
-from blackmetal.library import Item, Library, guess_command, state_line, status  # noqa: E402
+from blackmetal.ui import model  # noqa: E402
+from blackmetal.ui.model import view_for  # noqa: E402
+from blackmetal.library import Item, Library, guess_command, status  # noqa: E402
 
 TARGET = _platform.target()
 OTHER = "macos-arm64" if TARGET != "macos-arm64" else "linux-x86_64"
@@ -196,13 +198,10 @@ class LibraryTest(Scratch):
         self.assertEqual(status(Item(new)), "install")
         item = Item(new, Library.mark_installed(Library(self.dir), old, self.dir, "1.0.0"))
         self.assertEqual(status(item), "update")
-        self.assertEqual(state_line(item), ("Update available \u00b7 v2.0.0 (v1.0.0 installed)", False))
-        self.assertEqual(state_line(item, running=True)[0], "\u25cf Running \u00b7 v2.0.0 (v1.0.0 installed)")
 
     def test_a_release_that_is_not_for_this_machine(self):
         (game,) = catalog.parse_manifest(manifest(targets=(OTHER,)))
         self.assertEqual(status(Item(game)), "unavailable")
-        self.assertIn(TARGET, state_line(Item(game))[0])
 
     def test_a_folder_added_by_hand_that_is_gone(self):
         gone = Library(self.dir).add_manual("Gone", self.dir / "nope", ["x"])
@@ -492,6 +491,83 @@ class ControllerTest(Scratch):
         self.assertTrue((self.dir / "home" / "games" / "alpha" / "alpha").is_file())
         self.assertTrue(wait_until(lambda: (self.apps / "blackmetal-alpha.desktop").is_file()))
 
+    def pump(self, check, timeout=10):
+        from PySide6.QtWidgets import QApplication  # one application for the whole run: a core one cannot draw
+        app = QApplication.instance() or QApplication([])
+        return wait_until(lambda: (app.processEvents(), check())[1], timeout)
+
+    def test_a_failed_download_is_one_plain_sentence_and_the_log_has_the_rest(self):
+        text = json.loads(manifest())
+        text["games"][0]["builds"][TARGET].update(url="http://127.0.0.1:9/never.zip")
+        write(self.dir / "games.json", json.dumps(text))
+        controller = Controller(self.dir / "home", str(self.dir / "games.json"))
+        controller.prepare()
+        controller.install("alpha")
+        self.assertTrue(wait_until(lambda: "alpha" in controller.errors and "alpha" not in controller.busy))
+        kind, sentence = controller.errors["alpha"]
+        self.assertEqual(kind, "install")
+        self.assertNotRegex(sentence, r"Error|Errno|http|127")
+        self.assertIn("alpha: install failed", (self.dir / "home" / "logs" / "launcher.log").read_text())
+        controller.start("alpha")  # nothing is installed to start: it is left alone, not a crash
+        self.assertIn("alpha", controller.errors)
+
+    def test_a_game_that_will_not_start_is_an_error_and_a_start_is_remembered(self):
+        folder = self.dir / "g"
+        write(folder / "run.sh", "#!/bin/sh\nexit 0\n")
+        controller = self.controller()
+        controller.prepare()
+        record = controller.add_manual(str(folder), "G", ["sh", "run.sh"])
+        controller.errors[record.slug] = ("start", "An old failure.")
+        controller.start(record.slug)
+        self.assertNotIn(record.slug, controller.errors)
+        self.assertIn(record.slug, controller.played())
+        self.assertAlmostEqual(controller.played()[record.slug], time.time(), delta=5)
+        controller.processes[record.slug].proc.wait()
+        controller.stop(record.slug)
+        broken = controller.add_manual(str(folder), "H", ["missing-program"])
+        controller.start(broken.slug)
+        self.assertEqual(controller.errors[broken.slug][0], "start")
+        self.assertNotIn(broken.slug, controller.played())
+
+    def test_an_unreachable_catalogue_is_a_notice_with_the_reason_kept_apart(self):
+        controller = self.controller()
+        controller.manifest_url = str(self.dir / "not-there.json")
+        controller.refresh()
+        self.assertTrue(self.pump(lambda: controller.notice is not None))
+        self.assertIn("not-there.json", controller.notice)
+        self.assertFalse(controller.checking)
+        self.assertIn("Catalogue not reached", (self.dir / "home" / "logs" / "launcher.log").read_text())
+        controller.manifest_url = str(self.dir / "games.json")
+        controller.refresh()
+        self.assertTrue(self.pump(lambda: controller.notice is None and not controller.checking))
+
+    def test_the_http_reason_names_the_status_and_the_address(self):
+        from urllib.error import HTTPError, URLError
+        from blackmetal.app import reason
+        self.assertEqual(reason(HTTPError("http://x/y", 404, "Not Found", {}, None), "http://x/y"), "HTTP 404, http://x/y")
+        self.assertEqual(reason(URLError("offline"), "http://x/y"), "offline, http://x/y")
+
+    def test_the_published_catalogue_is_not_asked_for_at_start_until_its_address_is_live(self):
+        from blackmetal import CATALOGUE_LIVE
+        self.assertFalse(CATALOGUE_LIVE)
+        self.assertFalse(Controller(self.dir / "h1").auto_check)
+        self.assertTrue(Controller(self.dir / "h2", str(self.dir / "games.json")).auto_check)
+        calls = []
+        controller = Controller(self.dir / "h3")
+        controller.refresh = lambda: calls.append(1)
+        controller.sync_registry = lambda *a, **k: None
+        controller.load()
+        self.assertEqual(calls, [])
+
+    def test_a_game_whose_folder_moved_is_pointed_at_the_new_one(self):
+        controller = self.controller()
+        controller.prepare()
+        record = controller.add_manual(str(self.dir / "old"), "Moved", ["run.sh"])
+        write(self.dir / "new" / "run.sh", "#!/bin/sh\n")
+        self.assertEqual(status(controller.item(record.slug)), "missing")
+        controller.relocate(record.slug, str(self.dir / "new"))
+        self.assertEqual(status(controller.item(record.slug)), "ready")
+
     def test_a_published_game_still_starts_from_the_menu_without_the_network(self):
         # The window reads the published catalogue; `--run` is another process and does not.
         controller = self.controller()
@@ -536,7 +612,7 @@ class ControllerTest(Scratch):
         record = controller.add_manual(str(folder), "My Game", ["run.sh"])
         item = controller.item(record.slug)
         self.assertEqual((status(item), item.command()), ("ready", ["run.sh"]))
-        self.assertEqual(state_line(item), ("Added by hand", False))
+        self.assertEqual(view_for(item).status, "Added by hand")
         controller.forget(record.slug)
         self.assertIsNone(controller.item(record.slug))
         self.assertEqual([p.name for p in folder.iterdir()], ["run.sh"])
@@ -566,6 +642,184 @@ class ControllerTest(Scratch):
             controller.stop("alpha")
         self.assertTrue(wait_until(lambda: not controller.running("alpha")))
 
+
+
+class ModelTest(Scratch):
+    """What a game looks like as words, one test per row of the design's table of states."""
+
+    def item(self, version="1.0.0", installed=None, targets=(TARGET,), running=False):
+        (game,) = catalog.parse_manifest(manifest(version=version, targets=targets))
+        record = None
+        if installed:
+            (old,) = catalog.parse_manifest(manifest(version=installed))
+            record = Library(self.dir).mark_installed(old, self.dir, installed)
+        return Item(game, record)
+
+    def view(self, item, **kw):
+        return view_for(item, TARGET, **kw)
+
+    def test_not_installed_offers_install_and_nothing_else(self):
+        v = self.view(self.item())
+        self.assertEqual((v.state, v.status, v.primary, v.action, v.buttons, v.rail),
+                         ("not_installed", "Not installed \u00b7 v1.0.0", "Install", "install", (), "down"))
+        self.assertEqual(v.glyph, "ring")
+
+    def test_a_release_for_another_system_says_so_and_cannot_be_installed(self):
+        v = view_for(self.item(targets=(OTHER,)), "linux-arm64")
+        self.assertEqual((v.status, v.primary_enabled, v.action), ("No build for Linux ARM yet", False, ""))
+        self.assertEqual(model.friendly_target("windows-arm64"), "Windows ARM")
+        self.assertEqual(model.friendly_target("macos-x86_64"), "macOS")
+
+    def test_installed_current_and_out_of_date(self):
+        v = self.view(self.item(installed="1.0.0"))
+        self.assertEqual((v.state, v.status, v.primary, v.buttons), ("installed", "Installed \u00b7 v1.0.0", "Play", ("folder",)))
+        self.assertEqual(v.more, (("uninstall", "Uninstall"),))
+        v = self.view(self.item(version="2.0.0", installed="1.0.0"))
+        self.assertEqual((v.state, v.status, v.primary, v.buttons, v.rail),
+                         ("update", "Update to v2.0.0 \u00b7 v1.0.0 installed", "Play", ("update", "folder"), "up"))
+        self.assertEqual(v.glyph, "pip_up")
+        self.assertEqual(self.view(self.item(installed="1.0.0"), log_exists=True).buttons, ("log", "folder"))
+
+    def test_running_swaps_play_for_stop_and_has_no_more(self):
+        v = self.view(self.item(installed="1.0.0"), running=True)
+        self.assertEqual((v.status, v.primary, v.primary_kind, v.action, v.more, v.glyph),
+                         ("Running", "Stop", "outline", "stop", (), "pip_pulse"))
+
+    def test_progress_has_words_for_each_stage(self):
+        item = self.item()
+        v = self.view(item, busy=[0.42, "Downloading"])
+        self.assertEqual((v.status, v.primary, v.primary_kind, v.fraction, v.rail),
+                         ("Downloading v1.0.0", "Downloading 42%", "track", 0.42, "progress"))
+        v = self.view(item, busy=[1.0, "Downloading"])
+        self.assertEqual((v.status, v.fraction), ("Checking the file", None))
+        v = self.view(item, busy=[1.0, "Installing"])
+        self.assertEqual((v.status, v.fraction, v.buttons), ("Unpacking", None, ()))
+
+    def test_a_failure_is_one_plain_sentence_with_try_again(self):
+        item = self.item()
+        err = ("install", model.plain_error("install", download.ChecksumError("x.zip: checksum mismatch")))
+        v = self.view(item, error=err)
+        self.assertEqual((v.state, v.primary, v.action, v.glyph, v.rail),
+                         ("error", "Try again", "install", "triangle", "triangle"))
+        self.assertEqual(v.status, "The download did not match its checksum. Nothing was installed.")
+        self.assertEqual(self.view(item, error=("start", "x")).action, "play")
+        for text in (v.status, model.plain_error("start", OSError("boom")), model.plain_error("install", ValueError("x"))):
+            self.assertNotRegex(text, r"Error|Exception|HTTP|Traceback")
+
+    def test_a_folder_that_is_gone_offers_to_find_it(self):
+        gone = Library(self.dir).add_manual("Gone", self.dir / "nope", ["x"])
+        v = self.view(Item(None, gone))
+        self.assertEqual((v.state, v.primary, v.action, v.path), ("missing", "Locate folder", "locate", str(self.dir / "nope")))
+        self.assertEqual(v.more[0][0], "forget")
+
+    def test_a_game_from_a_folder_and_one_added_by_hand(self):
+        (game,) = catalog.parse_manifest(manifest(), str(self.dir))
+        folder = self.dir / "src"
+        write(folder / "run.sh", "x")
+        local = catalog.Game("g", "G", "#ff7a1a", path=str(folder), exec=("run.sh",))
+        self.assertEqual(self.view(Item(local)).status, "Local folder \u00b7 src")
+        manual = Library(self.dir).add_manual("Mine", folder, ["run.sh"])
+        self.assertEqual(self.view(Item(None, manual)).status, "Added by hand")
+
+    def test_teaches_splits_into_a_kicker_and_a_line(self):
+        self.assertEqual(model.split_teaches("Power systems: ac circuits, load flow"),
+                         ("Power systems", "Ac circuits, load flow"))
+        self.assertEqual(model.split_teaches("just a line"), ("", "Just a line"))
+
+    def test_the_rail_runs_first_then_last_played_then_the_catalogue_order(self):
+        items = [Item(catalog.Game(s, s.upper(), "#ff7a1a", path=".", exec=("x",))) for s in "abcd"]
+        order = lambda running, played: [i.slug for i in model.rail_order(items, running, played)]
+        self.assertEqual(order(set(), {}), list("abcd"))
+        self.assertEqual(order(set(), {"c": 5, "d": 9}), list("dcab"))
+        self.assertEqual(order({"b"}, {"c": 5, "d": 9}), list("bdca"))
+
+    def test_hero_mode_follows_the_art_a_game_has(self):
+        write(self.dir / "h.jpg", "x")
+        hero = catalog.Game("a", "A", "#ff7a1a", path=".", hero=str(self.dir / "h.jpg"))
+        self.assertEqual(model.hero_mode(Item(hero), "c.png"), "bleed")
+        plain = catalog.Game("a", "A", "#ff7a1a", path=".")
+        self.assertEqual(model.hero_mode(Item(plain), "c.png"), "print")
+        self.assertEqual(model.hero_mode(Item(plain), None), "plate")
+
+
+class TextTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtGui import QFontMetricsF
+        from PySide6.QtWidgets import QApplication
+        from blackmetal.ui import art, theme
+        cls.app = QApplication.instance() or QApplication([])
+        art.load_fonts()
+        cls.fm = QFontMetricsF(theme.font(theme.BODY_FONT, 19))
+
+    def test_text_that_fits_is_left_alone(self):
+        self.assertEqual(model.wrap("A short line", self.fm, 600, 2), ["A short line"])
+
+    def test_text_wraps_at_words_and_the_last_line_ends_in_an_ellipsis(self):
+        text = "Stoichiometry, equilibrium, kinetics, reactors, separation, heat integration and control of plants"
+        lines = model.wrap(text, self.fm, 300, 2)
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[1].endswith("\u2026"), lines)
+        self.assertFalse(lines[0].endswith("\u2026"))
+        self.assertTrue(all(self.fm.horizontalAdvance(l) <= 300 for l in lines))
+        self.assertEqual(model.wrap(text, self.fm, 300, 1)[0][-1], "\u2026")
+
+    def test_a_path_is_cut_in_the_middle(self):
+        path = "/home/someone/games/a/very/long/folder/name/that/goes/on"
+        cut = model.elide_path(path, self.fm, 200)
+        self.assertTrue(cut.startswith("/home") and cut.endswith("goes/on") and "\u2026" in cut, cut)
+        self.assertLessEqual(self.fm.horizontalAdvance(cut), 200)
+
+
+class ThemeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_accent_ink_is_lifted_only_as_far_as_it_has_to_be(self):
+        from blackmetal.ui import theme
+        for accent, ink in (("#2f6f8f", "#3e93bd"), ("#d94f30", "#de654a"), ("#ff7a1a", "#ff7a1a"),
+                            ("#f2b705", "#f2b705"), ("#4fa3d1", "#4fa3d1"), ("#5cb85c", "#5cb85c"),
+                            ("#b07fd6", "#b07fd6")):
+            got = theme.accent_ink(accent)
+            self.assertEqual(got.name(), ink, accent)
+            self.assertGreaterEqual(theme.contrast_on_black(got), 6.0, accent)
+        self.assertGreaterEqual(theme.contrast_on_black(theme.BONE), 16)
+        self.assertGreaterEqual(theme.contrast_on_black(theme.ASH), 7.5)
+
+    def test_sizes_for_the_three_windows_of_the_design(self):
+        from blackmetal.ui.theme import metrics
+        a, b, c = metrics(1280, 800), metrics(1920, 1080), metrics(760, 620)
+        self.assertEqual((a.margin, a.wordmark, a.column, a.title_max, a.primary, a.tile, a.gap, a.print_w),
+                         (48, (142, 52), 512, 84, (200, 52), (200, 112), 16, 608))
+        self.assertEqual((b.margin, b.wordmark, b.title_max, b.primary, b.secondary_h, b.tile, b.gap, b.print_w),
+                         (65, (191, 70), 112, (270, 70), 60, (240, 135), 20, 912))
+        self.assertEqual((c.margin, c.wordmark, c.column, c.primary, c.tile, c.gap, c.narrow),
+                         (24, (120, 44), 712, (160, 48), (168, 94), 12, True))
+        self.assertEqual((c.s, c.ts), (0.8, 1.0))  # type never shrinks
+
+    def test_motion_is_chosen_in_a_fixed_order(self):
+        from blackmetal.ui.theme import resolve_motion as pick
+        self.assertEqual(pick(env={}), "full")
+        self.assertEqual(pick(env={}, os_reduced=True), "reduced")
+        self.assertEqual(pick(env={}, setting="off", os_reduced=True), "off")
+        self.assertEqual(pick(env={"BLACKMETAL_REDUCED_MOTION": "1"}, setting="full"), "reduced")
+        self.assertEqual(pick(env={"BLACKMETAL_REDUCED_MOTION": "0"}), "full")
+        self.assertEqual(pick(env={"BLACKMETAL_MOTION": "off", "BLACKMETAL_REDUCED_MOTION": "1"}), "off")
+        self.assertEqual(pick(cli="full", env={"BLACKMETAL_MOTION": "off"}), "full")
+        self.assertEqual(pick(cli="nonsense", env={}, setting="reduced"), "reduced")
+
+    def test_settings_are_kept_and_a_broken_file_is_ignored(self):
+        from blackmetal.settings import Settings
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        s = Settings(d / "home")
+        self.assertIsNone(s.get("motion"))
+        s.set("motion", "reduced")
+        self.assertEqual(Settings(d / "home").get("motion"), "reduced")
+        (d / "home" / "settings.json").write_text("{nope")
+        self.assertEqual(Settings(d / "home").get("motion", "full"), "full")
 
 
 class WindowTest(unittest.TestCase):

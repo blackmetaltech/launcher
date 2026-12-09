@@ -28,10 +28,14 @@ def columns(width):
     return max(1, width // PITCH_X)
 
 
+_FONTS = {}
+
+
 def load_fonts():
-    """Show the launcher's own copies of the site's two typefaces to this process: {family: file}."""
-    found = {}
-    if FONTS.is_dir():
+    """Show the launcher's own copies of the site's two typefaces to this process: {family: file}.
+    Once per process: loading the same files again can crash Qt."""
+    found = _FONTS
+    if not found and FONTS.is_dir():
         for path in sorted(FONTS.iterdir()):
             if path.suffix.lower() in (".ttf", ".otf"):
                 for family in QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(path))):
