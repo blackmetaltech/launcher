@@ -4,7 +4,7 @@ import shlex
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QFontMetricsF, QPainter
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from .. import platform as _platform
@@ -48,6 +48,10 @@ class Drawer(QWidget):
         self.cancel = StageButton(stage, "Cancel", "text", parent=self)
         self.add.clicked.connect(self.submitted)
         self.cancel.clicked.connect(self.cancelled)
+        self.add.set_look("fill", "primary", m.tx(18), "Add")
+        self.cancel.set_look("text", "button", m.tx(16), "Cancel")
+        self.add.setFixedSize(*m.primary)
+        self.cancel.setFixedSize(QFontMetricsF(self.cancel.font()).horizontalAdvance("Cancel") + 24, m.secondary_h)
         row.addWidget(self.add)
         row.addWidget(self.cancel)
         row.addStretch(1)
@@ -81,7 +85,10 @@ class Drawer(QWidget):
     def finish(self):
         """Put the Browse button beside the folder field (it is made after the field)."""
         self._folder_row.addWidget(self.browse_button)
-        self.browse_button.setFixedSize(max(44, self.stage.m.secondary_h) * 2, max(44, self.stage.m.secondary_h))
+        m = self.stage.m
+        self.browse_button.set_look("secondary", "button", m.tx(16), "Browse")
+        self.browse_button.setFixedSize(round(QFontMetricsF(self.browse_button.font()).horizontalAdvance("Browse")) + 2 * m.px(22),
+                                        max(44, m.secondary_h))
 
     def restyle(self):
         ink = self.stage.ink.name()

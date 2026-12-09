@@ -29,7 +29,7 @@ or `launcher/blackmetal-launcher` from anywhere. `launcher/Makefile` has the res
 ```
 make -C launcher run       # start it
 make -C launcher test      # run the tests
-make -C launcher shot      # start it, save a screenshot to /tmp/opencode/launcher-shots/after.png, close it
+make -C launcher shot      # start it, save a screenshot to $TMPDIR/blackmetal-launcher-shots/after.png, close it
 make -C launcher install   # put the launcher and its games in the application menu
 make -C launcher clean     # remove the Python caches
 ```
@@ -127,6 +127,14 @@ executable, which the launcher reads:
 Without one, the launcher takes the folder's name, looks for a `cover.*` / `icon.*` picture, and
 starts the first of `run`, `start`, `play`, `launch` it finds (`.sh` on Linux and macOS, `.exe`,
 `.bat`, `.cmd` on Windows; a macOS `.app` bundle by its own `Info.plist`).
+
+## The window
+
+One painted stage: the selected game's picture, its liner notes and a rail of the other games. Games with a `hero` image in `games.json` (with an optional `focus` point, `[x, y]` from 0 to 1) get it full-bleed; the rest get their cover shown whole on a generated plate.
+
+Keys: Left/Right move along a row, Up/Down move between the top bar, the buttons and the rail, Enter or Space acts, Esc goes back to the rail, F5 checks for updates, Menu opens More.
+
+Motion: `--motion full|reduced|off`, `BLACKMETAL_MOTION`, `BLACKMETAL_REDUCED_MOTION=1`, the `motion` setting in `settings.json`, then the OS preference (read on Linux only; the Windows and macOS branches are not run). `python3 launcher.py --bench` times paints; `make shot-offscreen` draws every state and size with `tools/shot.py`.
 
 ## Command line
 

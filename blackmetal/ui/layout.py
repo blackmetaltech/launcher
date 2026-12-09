@@ -153,10 +153,10 @@ def compute_layout(m, c):
     cy_header = header_y + hh / 2
     left_limit = m.margin + label_w + px(16)
     if c.try_again:
-        tw_ = hm.horizontalAdvance("Try again") + 2 * 8
+        tw_ = hm.horizontalAdvance("Try again") + 10
         rect = QRect(round(right - tw_), round(cy_header - 22), round(tw_), 44)
         L.controls["try"] = rect
-        _rec(L, "button", "Try again", QRectF(rect).adjusted(8, 0, -8, 0), "header", m.tx(14), "bone", "rail", "try")
+        _rec(L, "button", "Try again", QRectF(rect).adjusted(10, 0, 0, 0), "header", m.tx(14), "bone", "rail", "try")
         right = rect.left() - px(12)
     if c.notice:
         width = right - left_limit - px(8)

@@ -94,30 +94,18 @@ def main():
     save(rig, "04-plate-nocover.png")
     rig.close()
 
-    # -- one state per game ------------------------------------------------------------------
+    # -- one state per game (each on a different game, so all seven accents are seen) -------------------
     rig = fresh()
-    rig.select("gigawatt")
-    save(rig, "05-not-installed.png")
-    rig.c.busy["spikes"] = [0.42, "Downloading"]
-    rig.select("spikes")
-    save(rig, "06-installing-42.png")
-    rig.c.busy.clear()
-    rig.install("grid", "1.18.2")
-    rig.select("grid")
-    save(rig, "07-update.png")
-    rig.install("loadpath")
-    rig.c.processes["loadpath"] = Running()
-    rig.select("loadpath")
-    save(rig, "08-running.png")
-    rig.c.processes.clear()
-    rig.c.errors["equilibrium"] = ("install", "The download did not match its checksum. Nothing was installed.")
-    rig.select("equilibrium")
-    save(rig, "09-error.png")
-    circuits = next(g for g in rig.c.catalogue if g.slug == "circuits")
-    rig.c.library.mark_installed(circuits, "/home/nobody/games/circuits-0.7/data/circuits", "0.7.0")
-    rig.c.library.records["circuits"].kind = "manual"
-    rig.select("circuits")
-    save(rig, "10-folder-missing.png")
+    for name, slug, state in (("05-not-installed.png", "gigawatt", "not_installed"),
+                              ("06-installing-42.png", "spikes", "installing"), ("07-update.png", "grid", "update"),
+                              ("08-running.png", "loadpath", "running"), ("09-error.png", "equilibrium", "error"),
+                              ("10-folder-missing.png", "circuits", "missing")):
+        if wanted(name):
+            rig.reset()
+            rig.put(slug, state)
+            rig.select(slug)
+            save(rig, name)
+    rig.reset()
     rig.select("gigawatt")
     rig.c.notice = "HTTP 404, https://blackmetal.tech/launcher/games.json"
     rig.settle()
@@ -126,9 +114,9 @@ def main():
     rig.settle()
 
     # -- keys and overlays -------------------------------------------------------------------------
+    rig.reset()
+    rig.put("spikes", "installed")
     rig.select("spikes")
-    rig.install("spikes")
-    rig.settle()
     rig.s.ring_visible = True
     rig.w.activateWindow()
     rig.s.setFocus(Qt.FocusReason.TabFocusReason)
