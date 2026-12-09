@@ -9,6 +9,12 @@ name: Build
 #   blackmetal-launcher-macos-arm64.zip        macOS, Apple silicon
 #   blackmetal-launcher-linux-x86_64.tar.gz    Linux, Intel and AMD
 #   blackmetal-launcher-linux-arm64.tar.gz     Linux, ARM64
+#   SHA256SUMS                                 the checksum of each archive above
+#
+# The release job runs even when one build failed or was cancelled (a macOS runner that is not
+# handed out): it publishes the archives that exist. When a build is missing, "Re-run failed jobs"
+# on the run builds only that one and runs the release job again; the release then gets the
+# missing archive, and every archive is replaced by the same name, so a repeat is harmless.
 
 on:
   push:
@@ -75,6 +81,17 @@ jobs:
           esac
           "$program" --register
           "$program" --list
+      - name: What it reads is in it
+        shell: bash
+        run: |
+          # games.json, the fonts and the whole assets folder sit beside the code at run time.
+          for f in games.json fonts/CormorantGaramond-Medium.ttf fonts/AlegreyaSans-Regular.ttf assets/logo.png; do
+            found=$(find dist-unpacked -path "*/$f" | head -n 1)
+            [ -n "$found" ] || { echo "missing from the build: $f" >&2; exit 1; }
+          done
+          if [ -d assets/hero ]; then
+            [ -n "$(find dist-unpacked -path '*/assets/hero/*' | head -n 1)" ] || { echo "assets/hero is not in the build" >&2; exit 1; }
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: blackmetal-launcher-${{ matrix.target }}
@@ -82,8 +99,9 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    # Not `needs` alone: that would skip the release when any one build failed.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [test, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -91,7 +109,35 @@ jobs:
           pattern: blackmetal-launcher-*
           path: dist
           merge-multiple: true
+      - name: Checksums, and what is missing
+        shell: bash
+        run: |
+          cd dist
+          ls blackmetal-launcher-* >/dev/null 2>&1 || { echo "no build to publish (tests or every build failed)" >&2; exit 1; }
+          sha256sum blackmetal-launcher-* > SHA256SUMS
+          cat SHA256SUMS
+          for f in blackmetal-launcher-windows-x86_64.zip blackmetal-launcher-macos-x86_64.zip \
+                   blackmetal-launcher-macos-arm64.zip blackmetal-launcher-linux-x86_64.tar.gz \
+                   blackmetal-launcher-linux-arm64.tar.gz; do
+            [ -f "$f" ] || echo "::warning::$f was not built in this run: re-run the failed job to add it"
+          done
+          {
+            echo "Download the file for your system. Each archive holds the launcher with Python and Qt inside, so nothing has to be installed."
+            echo
+            echo '| System | File |'
+            echo '| --- | --- |'
+            echo '| Windows, Intel or ARM | `blackmetal-launcher-windows-x86_64.zip` |'
+            echo '| macOS, Apple silicon | `blackmetal-launcher-macos-arm64.zip` |'
+            echo '| macOS, Intel | `blackmetal-launcher-macos-x86_64.zip` |'
+            echo '| Linux, Intel and AMD | `blackmetal-launcher-linux-x86_64.tar.gz` |'
+            echo '| Linux, ARM64 | `blackmetal-launcher-linux-arm64.tar.gz` |'
+            echo
+            echo 'Check a download with `SHA256SUMS`.'
+          } > ../notes.md
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/blackmetal-launcher-*
+          files: |
+            dist/blackmetal-launcher-*
+            dist/SHA256SUMS
+          body_path: notes.md
           generate_release_notes: true
