@@ -32,7 +32,9 @@ pyinstaller --noconfirm --clean --onedir --windowed --name "$name" \
 
 rm -rf "$out" "$out.zip" "$out.tar.gz"
 case "$target" in
-  windows-*) (cd "dist/$name" && zip -qr "../$out.zip" .) ;;
+  # python is the one PyInstaller runs under and is on every runner; `zip` is not (Windows).
+  # The folder goes in the archive, like the Linux one, so unzipping never spills into the cwd.
+  windows-*) (cd dist && python -c "import shutil; shutil.make_archive('$name-$target', 'zip', '.', '$name')") ;;
   # PyInstaller makes the bundle itself on macOS.
   macos-*) ditto -c -k --keepParent "dist/$name.app" "$out.zip" ;;
   linux-*) (cd dist && tar -czf "../$out.tar.gz" -- "$name") ;;
