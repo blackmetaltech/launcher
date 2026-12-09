@@ -373,14 +373,22 @@ class DownloadTest(Scratch):
         self.assertTrue(os.access(self.dir / "games" / "alpha" / "alpha", os.X_OK))
 
 
-@unittest.skipUnless(_platform.LINUX, "the Linux desktop entry")
-class RegistryTest(Scratch):
-    def registry(self):
-        self.apps = self.dir / "xdg" / "applications"
-        return registry.Registry(self.dir, self.apps)
+class RegistryFiles:
+    """OS entries written into a scratch folder, for any system: only files, so any OS can test.
+    A mixin, not a test case: the classes below say which system's entries they read."""
+
+    @property
+    def apps(self):
+        return self.dir / "xdg" / "applications"
 
     def entry(self, slug="alpha", title="Alpha", icon=None):
         return registry.AppEntry(slug, title, ("/usr/bin/python3", "/l/launcher.py", "--run", slug), icon)
+
+
+@unittest.skipUnless(_platform.LINUX, "reads the Linux desktop entry it wrote")
+class RegistryTest(RegistryFiles, Scratch):
+    def registry(self):
+        return registry.Registry(self.dir, self.apps)
 
     def test_each_game_gets_a_desktop_entry_with_an_absolute_icon(self):
         icon = write(self.dir / "icons" / "alpha.png", "png")
@@ -404,6 +412,27 @@ class RegistryTest(Scratch):
         Path(self.dir / "registry.json").write_text("{")
         self.registry().sync([self.entry(slug="beta", title="Beta")])
         self.assertTrue((self.apps / "blackmetal-beta.desktop").is_file())
+
+
+class MacBundleTest(RegistryFiles, Scratch):
+    def test_on_macOS_each_game_is_an_app_bundle(self):
+        # Written here, on whatever OS runs the tests: the bundle is only files.
+        import plistlib
+        icon = write(self.dir / "icons" / "alpha.png", "png")
+        registry.Registry(self.dir, self.apps, system="macos").sync([self.entry(icon=icon)])
+        bundle = self.apps / "Alpha.app"
+        with open(bundle / "Contents" / "Info.plist", "rb") as f:
+            plist = plistlib.load(f)
+        self.assertEqual(plist["CFBundleExecutable"], "blackmetal-alpha")
+        self.assertEqual(plist["CFBundleIdentifier"], "tech.blackmetal.alpha")
+        self.assertNotIn("LSBackgroundOnly", plist)
+        script = bundle / "Contents" / "MacOS" / "blackmetal-alpha"
+        self.assertEqual(script.read_text(),
+                         "#!/bin/sh\nexec '/usr/bin/python3' '/l/launcher.py' '--run' 'alpha' \"$@\"\n")
+        self.assertTrue(os.access(script, os.X_OK))
+        self.assertEqual((bundle / "Contents" / "Resources" / "icon.png").read_text(), "png")
+        registry.Registry(self.dir, self.apps, system="macos").sync([])  # and it leaves again
+        self.assertFalse(bundle.exists())
 
 
 class ExecLineTest(unittest.TestCase):

@@ -57,9 +57,13 @@ def _write(path, text):
 
 
 class Registry:
-    def __init__(self, home, apps_dir=None):
+    def __init__(self, home, apps_dir=None, system=None):
+        """`system` is the OS whose entries to write ('linux', 'macos', 'windows'): this one,
+        unless a test says otherwise."""
         self.home = Path(home)
         self.apps = Path(apps_dir) if apps_dir else default_apps_dir()
+        self.system = system or ("linux" if _platform.LINUX else "macos" if _platform.MACOS
+                                else "windows" if _platform.WINDOWS else "linux")
         self.index_path = self.home / "registry.json"
         try:
             self.written = json.loads(self.index_path.read_text())  # slug -> path written
@@ -108,11 +112,14 @@ class Registry:
         if entry.icon:
             (contents / "Resources").mkdir(parents=True, exist_ok=True)
             shutil.copyfile(entry.icon, contents / "Resources" / "icon.png")
+        # plistlib gives bytes; written as a text file, an Info.plist has to be a str.
+        # No LSBackgroundOnly: the bundle starts a game through the launcher, and the game
+        # has to be allowed its own windows.
         _write(contents / "Info.plist", plistlib.dumps({
             "CFBundleName": entry.title, "CFBundleDisplayName": entry.title,
             "CFBundleExecutable": entry.named, "CFBundleIdentifier": f"tech.blackmetal.{entry.slug}",
             "CFBundlePackageType": "APPL", "CFBundleVersion": "1",
-            "CFBundleIconFile": "icon" if entry.icon else "", "LSBackgroundOnly": True}))
+            "CFBundleIconFile": "icon" if entry.icon else ""}, fmt=plistlib.FMT_XML).decode("utf-8"))
         return root
 
     # -- Windows ---------------------------------------------------------------
@@ -142,13 +149,7 @@ class Registry:
     def _write_entry(self, entry):
         if not entry.argv:
             return None
-        if _platform.LINUX:
-            return self._linux(entry)
-        if _platform.MACOS:
-            return self._macos(entry)
-        if _platform.WINDOWS:
-            return self._windows(entry)
-        return None
+        return {"linux": self._linux, "macos": self._macos, "windows": self._windows}[self.system](entry)
 
     def _remove(self, slug, path):
         path = Path(path)
@@ -157,7 +158,7 @@ class Registry:
         else:
             path.unlink(missing_ok=True)
         (self.home / "icons" / f"{slug}.png").unlink(missing_ok=True)
-        if _platform.WINDOWS:
+        if self.system == "windows":
             import winreg
             try:
                 winreg.DeleteKey(winreg.HKEY_CURRENT_USER, f"{UNINSTALL}\\blackmetal-{slug}")
