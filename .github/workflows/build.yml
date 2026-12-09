@@ -80,7 +80,15 @@ jobs:
             *)        unzip -q dist/blackmetal-launcher-*.zip -d dist-unpacked ;;
           esac
           "$program" --register
-          "$program" --list
+          "$program" --list | tee list.txt
+          # A windowed Windows program has no console, so there is nothing to read there; the Linux
+          # and macOS legs run the same code. All seven games must be on the shelf of a fresh install.
+          case "${{ matrix.target }}" in
+            windows-*) ;;
+            *) for slug in gigawatt spikes grid loadpath equilibrium circuits lenscraft; do
+                 grep -q "^$slug " list.txt || { echo "--list does not show $slug" >&2; exit 1; }
+               done ;;
+          esac
       - name: What it reads is in it
         shell: bash
         run: |

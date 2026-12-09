@@ -31,6 +31,9 @@ art.load_fonts()
 app.setStyleSheet(QSS)
 
 
+FOUR_K = ('spikes', 'circuits')
+
+
 def contact_sheet(shots, path, width=426):
     h = round(width * 800 / 1280)
     sheet = QImage(width * len(shots), h, QImage.Format.Format_RGB32)
@@ -223,9 +226,11 @@ def main():
     # -- each game selected, at two sizes, and the set as a set ------------------------------------------------------------
     if wanted("games") or wanted("contact"):
         shots = []
-        for size in ((1280, 800), (1920, 1080)):
+        for size in ((1280, 800), (1920, 1080), (3840, 2160)):
             rig = fresh(size=size)
             for i, item in enumerate(list(rig.s.items)):
+                if size[0] == 3840 and item.slug not in FOUR_K:  # 4K is slow: the lightest and the darkest
+                    continue
                 rig.select(item.slug)
                 img = rig.snap(out / "games" / f"{item.slug}-{size[0]}x{size[1]}.png")
                 if size[0] == 1280:
