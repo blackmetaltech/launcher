@@ -4,6 +4,8 @@ SHOTS ?= /tmp/opencode/launcher-shots
 SHOT ?= $(SHOTS)/after.png
 SHOT_W ?= 1240
 SHOT_H ?= 880
+# A screenshot never touches the real library or application menu.
+SHOT_STATE ?= $(SHOTS)/state
 
 .PHONY: help run test shot install clean
 
@@ -11,8 +13,8 @@ help:
 	@echo "make run      start the launcher"
 	@echo "make test     run the tests"
 	@echo "make shot     start it, save a screenshot to $(SHOT), close it  (SHOT=..., SHOT_W=..., SHOT_H=...)"
-	@echo "make install  put blackmetal-launcher.desktop in the application menu"
-	@echo "make clean    remove the launcher logs (logs/)"
+	@echo "make install  put the launcher and its games in the application menu"
+	@echo "make clean    remove the Python caches"
 
 run:
 	cd "$(DIR)" && python3 launcher.py
@@ -20,11 +22,11 @@ run:
 test:
 	cd "$(DIR)" && python3 -m unittest test_launcher
 
-# Its own instance id, so it never hands over to a launcher that is already open; found by PID
-# and stopped by the same PID: never pkill, which also matches this recipe.
+# Its own state folder, so it never opens the real library; found by PID and stopped by the same
+# PID: never pkill, which also matches this recipe.
 shot:
-	@mkdir -p "$(SHOTS)"
-	@(cd "$(DIR)" && BLACKMETAL_APP_ID=in.ixaxaar.blackmetal.launcher.shot \
+	@mkdir -p "$(SHOTS)" "$(SHOT_STATE)/xdg"
+	@(cd "$(DIR)" && BLACKMETAL_HOME="$(SHOT_STATE)/home" XDG_DATA_HOME="$(SHOT_STATE)/xdg" \
 	  exec python3 launcher.py > /dev/null 2>&1) & pid=$$!; \
 	trap 'kill $$pid 2>/dev/null' EXIT; \
 	wid=""; for i in $$(seq 1 50); do \
@@ -38,8 +40,7 @@ shot:
 	echo "$(SHOT)"
 
 install:
-	mkdir -p ~/.local/share/applications
-	cp "$(DIR)blackmetal-launcher.desktop" ~/.local/share/applications/
+	cd "$(DIR)" && python3 launcher.py --register
 
 clean:
-	rm -rf "$(DIR)logs"
+	rm -rf "$(DIR)__pycache__" "$(DIR)blackmetal/__pycache__" "$(DIR)blackmetal/ui/__pycache__"

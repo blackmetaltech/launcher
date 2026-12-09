@@ -2,3 +2,8 @@
 /logs/
 __pycache__/
 *.pyc
+
+# Build output of pack.sh
+build/
+dist/
+*.spec

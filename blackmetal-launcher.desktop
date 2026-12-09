@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=BLACKMETAL launcher
-Comment=Start the BLACKMETAL engineering games on this machine
-Exec=python3 /run/media/ixaxaar/src/code/src/ORGS/cobanana/launcher/launcher.py
-Path=/run/media/ixaxaar/src/code/src/ORGS/cobanana/launcher
-Terminal=false
-Categories=Game;

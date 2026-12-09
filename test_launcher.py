@@ -1,546 +1,642 @@
+import hashlib
+import io
+import json
 import os
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
 import unittest
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import cairo
-import launcher
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from blackmetal import NAME, catalog, download, platform as _platform, process, registry  # noqa: E402
+from blackmetal.app import Controller  # noqa: E402
+from blackmetal.library import Item, Library, guess_command, state_line, status  # noqa: E402
+
+TARGET = _platform.target()
+OTHER = "macos-arm64" if TARGET != "macos-arm64" else "linux-x86_64"
 
 
-class ConfigTest(unittest.TestCase):
-    def test_shipped_config_loads_and_is_well_formed(self):
-        games = launcher.load_config()
-        self.assertGreaterEqual(len(games), 7)
-        slugs = [g.slug for g in games]
-        self.assertEqual(len(slugs), len(set(slugs)), "slug must be unique")
-        for g in games:
-            self.assertTrue(g.title and g.teaches and g.repo and g.accent, g.slug)
-            self.assertTrue(g.accent.startswith("#") and len(g.accent) == 7, g.accent)
-            self.assertIn(g.kind, ("game", "variant"), g.slug)
-        
-    def test_missing_file_raises_with_path(self):
-        p = Path(tempfile.mkdtemp()) / "nope.json"
-        with self.assertRaises(FileNotFoundError):
-            launcher.load_config(p)
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
 
 
-class NameTest(unittest.TestCase):
-    def test_the_launcher_is_named_blackmetal(self):
-        # The window, the menu entry and the docs all carry one name, and it is not the old one.
-        self.assertEqual(launcher.NAME, "BLACKMETAL")
-        here = Path(launcher.__file__).parent
-        shipped = ("launcher.py", "README.md", "Makefile", "blackmetal-launcher",
-                   "blackmetal-launcher.desktop")
-        self.assertFalse((here / "cobanana-launcher").exists())
-        for name in shipped:
-            text = (here / name).read_text()
-            self.assertNotIn("COBANANA", text, name)
-            self.assertNotIn("cobanana-launcher", text, name)
+def manifest(slug="alpha", version="1.0.0", targets=(TARGET,), **extra):
+    return json.dumps({"schema": 2, "games": [{
+        "slug": slug, "title": slug.upper(), "accent": "#ff7a1a", "note": "A note.", **extra,
+        "builds": {t: {"version": version, "url": f"{slug}-{version}.zip", "sha256": "0" * 64,
+                       "exec": [slug]} for t in targets}}]})
 
 
-class RepoTest(unittest.TestCase):
-    def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
-
-    def test_missing_repo(self):
-        self.assertFalse(launcher.repo_exists(self.dir / "nope"))
-
-    def test_git_info_on_non_repo(self):
-        self.assertEqual(launcher.git_info(self.dir), ("", False))
-
-    def test_git_info_reports_branch_and_dirty(self):
-        launcher.gitify(self.dir, "layer-0.7")
-        branch, dirty = launcher.git_info(self.dir)
-        self.assertEqual(branch, "layer-0.7")
-        self.assertFalse(dirty)
-        (self.dir / "x.txt").write_text("hi")
-        self.assertEqual(launcher.git_info(self.dir), ("layer-0.7", True))
-
-    def test_git_info_on_detached_head(self):
-        launcher.gitify(self.dir)
-        launcher.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
-                      "--allow-empty", "-m", "c"], cwd=self.dir)
-        launcher.run(["git", "checkout", "-q", "--detach"], cwd=self.dir)
-        branch, dirty = launcher.git_info(self.dir)
-        self.assertTrue(branch.startswith("detached at "), branch)
-        self.assertFalse(dirty)
-
-    def test_shipped_config_has_a_start_command_per_game(self):
-        games = launcher.load_config()
-        for g in games:
-            self.assertTrue(g.run, g.slug)
-            if g.fresh is not None:
-                self.assertTrue(g.fresh, g.slug)
-        self.assertEqual({g.slug for g in games if g.kind == "game"},
-                         {"gigawatt", "spikes", "grid", "loadpath", "equilibrium", "circuits",
-                          "lenscraft"})
-
-    def test_cover_is_the_first_candidate_that_exists(self):
-        (self.dir / "a.png").write_bytes(b"x")
-        here = launcher.Game("a", "game", self.dir.name, "A", "t", "#000000", "n", ["make", "run"],
-                             None, [str(self.dir / "missing.png"), str(self.dir / "a.png")])
-        self.assertEqual(launcher.cover_path(here), self.dir / "a.png")
-        none = launcher.Game("a", "game", self.dir.name, "A", "t", "#000000", "n", ["make", "run"],
-                             None, [str(self.dir / "missing.png")])
-        self.assertIsNone(launcher.cover_path(none))
-
-    def test_every_shipped_game_has_a_cover(self):
-        for g in launcher.load_config():
-            self.assertIsNotNone(launcher.cover_path(g), g.slug)
-
-    def test_fresh_is_opt_in_per_game(self):
-        plain = launcher.Game("a", "game", "a", "A", "t", "#000000", "n", ["make", "run"], None)
-        fresh = launcher.Game("a", "game", "a", "A", "t", "#000000", "n", ["make", "play"],
-                              ["make", "play-fresh"])
-        self.assertIsNone(plain.fresh)
-        self.assertEqual(fresh.fresh, ["make", "play-fresh"])
+def write(path, text):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(text)
+    return str(path)
 
 
-class LookTest(unittest.TestCase):
-    def test_columns_fit_fixed_tiles(self):
-        self.assertEqual(launcher.columns(900), 2)
-        self.assertEqual(launcher.columns(1240), 3)
-        self.assertEqual(launcher.columns(2000), 4)
-        self.assertEqual(launcher.columns(300), 1, "a width too narrow for a tile still gets one")
-
-    def test_the_palette_is_the_site_s(self):
-        # blackmetal.tech/style.css: night, bone, dim, rule; its two typefaces.
-        self.assertEqual((launcher.NIGHT, launcher.BONE, launcher.DIM, launcher.RULE),
-                         ("#000000", "#ece6da", "#8d8d8d", "#222222"))
-        self.assertEqual(launcher.DISPLAY_FONT, "Cormorant Garamond")
-        self.assertEqual(launcher.BODY_FONT, "Alegreya Sans")
-
-    def test_the_brand_fonts_ship_with_the_launcher_and_load(self):
-        # Neither face is installed on this machine: the launcher registers its own copies.
-        found = launcher.register_fonts()
-        for family in (launcher.DISPLAY_FONT, launcher.BODY_FONT):
-            self.assertIsNotNone(found.get(family), family)
-            self.assertTrue(str(launcher.FONTS) in found[family], found[family])
-
-
-DISPLAY = launcher.Gtk.init_check()[0]  # the tile and window tests open real windows
-
-
-@unittest.skipUnless(DISPLAY, "needs a display")
-class TileTest(unittest.TestCase):
-    class App:
-        # The launcher's real stylesheet: sizes of buttons and labels depend on it.
-        css = launcher.Gtk.CssProvider()
-        css.load_from_data((launcher.BASE_CSS + "".join(
-            launcher.game_css(g) for g in launcher.load_config())).encode())
-        # On the screen, as the launcher does: a provider on one widget does not reach its children.
-        launcher.Gtk.StyleContext.add_provider_for_screen(
-            launcher.Gdk.Screen.get_default(), css, launcher.Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-
-    def card(self, game):
-        return launcher.Card(game, self.App())
-
-    def test_tile_has_fixed_size(self):
-        for g in launcher.load_config():
-            self.assertEqual(self.card(g).tile.get_size_request(), (384, 420), g.slug)
-
-    def test_tile_keeps_its_size_once_laid_out(self):
-        # What the user sees: the allocated size, not the request. Wide buttons must not stretch a tile.
-        games = launcher.load_config()
-        win = launcher.Gtk.Window()
-        flow = launcher.Gtk.FlowBox(min_children_per_line=2, max_children_per_line=2)
-        cards = [self.card(g) for g in games]
-        for c in cards:
-            c.set_repo_info("main", True)  # the longest state line
-            flow.add(c)
-        win.add(flow)
-        win.show_all()
-        while launcher.Gtk.events_pending():
-            launcher.Gtk.main_iteration()
-        for c in cards:
-            alloc = c.tile.get_allocation()
-            self.assertEqual((alloc.width, alloc.height), (384, 420), c.game.slug)
-
-    def test_nothing_in_a_tile_is_clipped_away(self):
-        # The frame clips whatever is too big, so a sound tile size proves nothing on its own:
-        # measured on a shown window, with the real text, the content has to fit.
-        games = launcher.load_config()
-        win = launcher.Gtk.Window()
-        flow = launcher.Gtk.FlowBox(min_children_per_line=2, max_children_per_line=2)
-        cards = [self.card(g) for g in games]
-        for c in cards:
-            c.set_repo_info("main", True)
-            flow.add(c)
-        win.add(flow)
-        win.show_all()
-        while launcher.Gtk.events_pending():
-            launcher.Gtk.main_iteration()
-        for c in cards:
-            self.assertLessEqual(c.controls.get_preferred_width().minimum_width, launcher.TEXT_W, c.game.slug)
-            self.assertLessEqual(c.state.get_preferred_width().minimum_width, launcher.TEXT_W, c.game.slug)
-            self.assertLessEqual(c.inner.get_preferred_height().minimum_height, launcher.TILE_H, c.game.slug)
-            self.assertEqual((c.inner.get_allocated_width(), c.inner.get_allocated_height()),
-                             (launcher.TILE_W, launcher.TILE_H), c.game.slug)
-
-
-    def test_play_button_is_the_site_s_bone_button(self):
-        g = next(g for g in launcher.load_config() if g.slug == "grid")
-        ctx = self.card(g).play.get_style_context()
-        self.assertTrue(ctx.has_class("play"))
-        self.assertFalse(ctx.has_class("suggested-action"))
-        play = rule(launcher.BASE_CSS, "button.play")
-        self.assertIn("background-color: #ece6da", play)
-        self.assertIn("color: #000000", play)
-        self.assertIn("letter-spacing", play)
-        self.assertEqual(self.card(g).play.get_label(), "PLAY")
-        for game in launcher.load_config():  # no accent fills any more: black, bone, and the picture
-            self.assertNotIn("background-image", launcher.game_css(game), game.slug)
-
-    def test_tiles_do_not_show_the_short_description(self):
-        # "What it teaches" was dropped from the tiles at the owner's request.
-        for g in launcher.load_config():
-            texts = [w.get_text() for w in self.descendants(self.card(g))
-                     if isinstance(w, launcher.Gtk.Label)]
-            self.assertNotIn(g.teaches, texts, g.slug)
-
-    def test_titles_are_set_in_the_brand_serif(self):
-        self.card(launcher.load_config()[0])  # the stylesheet goes on the screen
-        launcher.register_fonts()
-        win = launcher.Gtk.Window()
-        cards = [self.card(g) for g in launcher.load_config()]
-        flow = launcher.Gtk.FlowBox()
-        for c in cards:
-            flow.add(c)
-        win.add(flow)
-        win.show_all()
-        while launcher.Gtk.events_pending():
-            launcher.Gtk.main_iteration()
-        for c in cards:
-            font = c.title.get_style_context().get_property("font", launcher.Gtk.StateFlags.NORMAL)
-            self.assertEqual(font.get_family(), "Cormorant Garamond", c.game.slug)
-            self.assertGreaterEqual(font.get_weight(), 600, c.game.slug)
-
-    def painted(self, game):
-        """The cover drawn at the full cover size, as a function (x, y) -> (r, g, b, a)."""
-        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 384, 216)
-        cover = launcher.Cover(game)
-        cover.get_allocated_width = lambda: 384  # an unrealised widget reports 1 x 1
-        cover.get_allocated_height = lambda: 216
-        cover.on_draw(cairo.Context(surface))
-        surface.flush()
-        data = surface.get_data()
-
-        def px(x, y):
-            i = 4 * (y * 384 + x)
-            return tuple(data[i:i + 4])
-        return px, cover
-
-    def assert_placeholder_at_full_width(self, game):
-        # A quiet grey at the top-left, fading into black along the whole width.
-        px, cover = self.painted(game)
-        self.assertIsNone(cover.pixbuf)
-
-        def close(actual, expected):  # BGRA from the surface, RGB expected
-            self.assertLessEqual(max(abs(a - e) for a, e in zip(actual[:3][::-1], expected)), 8, (x, actual))
-
-        # Just inside the top corners: grey fading to black, all the way across (a linear
-        # gradient from the top-left to the bottom-right corner).
-        # A linear gradient from the top-left to the bottom-right corner: grey there, black at the
-        # far corner, and the same fade running along the bottom edge, all across the cover.
-        for (x, y), expected in (((20, 6), (24, 24, 24)), ((364, 6), (7, 7, 7)),
-                                 ((2, 214), (19, 19, 19)), ((190, 214), (10, 10, 10)),
-                                 ((381, 214), (4, 4, 4))):
-            close(px(x, y), expected)
-
-    def test_cover_with_no_art_draws_the_placeholder_at_full_width(self):
-        game = launcher.Game("a", "game", "nope", "A", "t", "#ff7a1a", "n", ["make", "run"], None, [])
-        self.assert_placeholder_at_full_width(game)
-
-    def test_cover_with_an_unreadable_file_draws_the_placeholder(self):
-        bad = Path(tempfile.mkdtemp()) / "cover.png"
-        bad.write_bytes(b"not an image")
-        game = launcher.Game("a", "game", "nope", "A", "t", "#ff7a1a", "n", ["make", "run"], None,
-                             [str(bad)])
-        self.assert_placeholder_at_full_width(game)
-
-    def descendants(self, widget):
-        if not hasattr(widget, "get_children"):  # a leaf such as the cover
-            return
-        for child in widget.get_children():
-            yield child
-            yield from self.descendants(child)
-
-    def test_tile_has_no_fresh_save_option(self):
-        # There used to be a "Fresh save" checkbox; it is gone, for every game, even where the
-        # game's folder still has the command for it.
-        for g in launcher.load_config():
-            kinds = {type(w).__name__ for w in self.descendants(self.card(g))}
-            self.assertNotIn("CheckButton", kinds, g.slug)
-
-    def test_the_pulse_starts_with_the_game_and_stops_with_it(self):
-        # Stop after a running game used to fail on the tick callback's handle and leave the tile
-        # saying "running".
-        win = launcher.Gtk.Window()
-        card = self.card(launcher.load_config()[0])
-        win.add(card)
-        win.show_all()
-        card.set_repo_info("master", False)
-        self.assertFalse(card.ticking)
-        card.set_running(True)
-        self.assertTrue(card.ticking)
-        self.assertTrue(card.tile.get_style_context().has_class("running"))
-        card.set_running(False)
-        self.assertFalse(card.ticking)
-        self.assertFalse(card.tile.get_style_context().has_class("running"))
-
-
-def rule(css, selector):
-    """The declarations of the rule with exactly this `selector` in a stylesheet."""
-    for chunk in css.split("}"):
-        head, _, body = chunk.partition("{")
-        if head.strip() == selector:
-            return body
-    raise AssertionError(f"no rule for {selector!r}")
-
-
-def in_app(check, settle_ms=700):
-    """Run the launcher's real window, hand it to `check` once it has settled, and report back."""
-    app = launcher.Launcher(application_id="in.ixaxaar.blackmetal.launcher.test")
-    result = {}
-
-    def look():
-        try:
-            result["value"] = check(app)
-        except Exception as e:  # surfaced after the loop; an error escaping a callback would hang it
-            result["error"] = e
-        app.quit()
-
-    app.connect("activate", lambda _a: launcher.GLib.timeout_add(settle_ms, look))
-    app.run([])
-    if "error" in result:
-        raise result["error"]
-    if "value" not in result:
-        # The launcher is single-instance: with one already open, this one hands over to it and
-        # returns at once. That must never read as a pass.
-        raise AssertionError("the launcher's own window never came up: is another launcher already running?")
-    return result["value"]
-
-
-def pump():
-    while launcher.Gtk.events_pending():
-        launcher.Gtk.main_iteration()
-
-
-def settle(width, timeout=5):
-    """Resize the window and wait until the layout has really followed: the window manager's
-    resize, then the shelf's deferred reflow. GTK reports the requested size long before either."""
-    app = launcher.Gtk.Application.get_default()
-    app.win.resize(width, 900)
+def wait_until(check, timeout=10):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        pump()
-        if app.win.get_size()[0] == width and app.width_now == width and not app.reflow_pending:
-            break
-        time.sleep(0.02)
-    for _ in range(5):  # let the reflow's own resize land too
-        pump()
+        if check():
+            return True
         time.sleep(0.03)
-    return app.win.get_size()[0]
+    return False
 
 
-@unittest.skipUnless(DISPLAY, "needs a display")
-class WindowTest(unittest.TestCase):
-    """The real window, checked on screen. It is one test: a second launcher instance in the same
-    process ignores resize requests, so all the `check_` methods share one session, and each is
-    reported by name."""
-
-    def test_window(self):
-        failures = []
-
-        def check(app):
-            for name in sorted(dir(self)):
-                if name.startswith("check_"):
-                    try:
-                        getattr(self, name)(app)
-                    except AssertionError as e:
-                        failures.append(f"{name[6:]}: {e}")
-        in_app(check)
-        self.assertEqual(failures, [], "\n".join(failures))
-
-    def check_the_header_shows_the_wordmark(self, app):
-        self.assertEqual(app.win.get_title(), "BLACKMETAL")
-        self.assertTrue(app.crest.get_visible())
-        self.assertEqual(app.crest_path, str(launcher.LOGO))
-        self.assertEqual(app.crest.get_pixbuf().get_width(), 220)
-
-    def check_the_games_start_at_the_top_and_only_the_variants_shelf_has_a_heading(self, app):
-        # No "GAMES" heading and no rule above the games (owner's request). The second shelf keeps
-        # its heading: it is what tells it apart from the games.
-        games = app.sections["game"]
-        self.assertIs(games.get_parent().get_children()[0], games)
-        heading = app.sections["variant"].get_parent().get_children()[0]
-        self.assertEqual(heading.get_text(), "WORKTREE VARIANTS")
-        self.assertTrue(heading.get_style_context().has_class("section"))
-        self.assertIn("border-bottom: 1px solid #222222", rule(launcher.BASE_CSS, ".section"))
-
-    def check_games_and_variants_live_in_their_own_sections(self, app):
-        self.assertEqual(set(app.sections), {"game", "variant"})
-        self.assertEqual(sorted(c.game.kind for c in app.sections["game"].cards), ["game"] * 7)
-        self.assertEqual(sorted(c.game.kind for c in app.sections["variant"].cards), ["variant"] * 3)
-
-    def check_variants_section_follows_the_switch(self, app):
-        block = app.variants_block
-        self.assertTrue(block.get_visible())
-        app.variants.set_active(False)
-        pump()
-        self.assertFalse(block.get_visible())
-        app.variants.set_active(True)
-        pump()
-        self.assertTrue(block.get_visible())
-
-    def check_window_never_goes_below_two_tiles(self, app):
-        settle(100)
-        expected = 2 * launcher.TILE_W + 4 * launcher.PAD + 2 * launcher.GRID_MARGIN
-        self.assertEqual(expected, 828)
-        self.assertGreaterEqual(app.content.get_allocated_width(), expected,
-                                "the window's content went below the two-tile floor")
-
-    def check_rows_follow_the_window_width_and_tiles_stay_the_same_size_and_centred(self, app):
-        for width, per_row in ((1240, 3), (900, 2), (1900, 4)):
-            settle(width)
-            for shelf in app.sections.values():
-                self.assertEqual(sum(row == 0 for _c, _col, row in shelf.places),
-                                 min(per_row, len(shelf.cards)),
-                                 (width, "tiles in the first row", app.width_now))
-                for card in shelf.cards:
-                    alloc = card.tile.get_allocation()
-                    self.assertEqual((alloc.width, alloc.height), (384, 420),
-                                     (width, card.game.slug, "a tile changed size"))
-            shelf = app.sections["game"]
-            first, last = shelf.cards[0], shelf.cards[per_row - 1]
-            left = first.translate_coordinates(shelf, 0, 0)[0]
-            right = shelf.get_allocated_width() - last.translate_coordinates(shelf, 0, 0)[0] \
-                - last.get_allocated_width()
-            self.assertLessEqual(abs(right - left), 2, (width, "leftover space is not split evenly"))
-
-    def check_play_runs_the_plain_start_command(self, app):
-        # A stand-in process for the game, so no Godot build is started on the desktop.
-        game = next(g for g in launcher.load_config() if g.slug == "grid")  # a game with a fresh-save command
-        seen = []
-        real_launch = launcher.launch
-        launcher.launch = lambda repo, log, cmd: (seen.append(cmd), real_launch(repo, log, ["sleep", "300"]))[1]
-        try:
-            app.start(game)
-            pump()
-            proc = app.cards["grid"].proc
-            app.stop(game)
-            for _ in range(80):  # Stop works in a helper thread: give it time to end the process
-                if proc.poll() is not None:
-                    break
-                pump()
-                time.sleep(0.1)
-        finally:
-            launcher.launch = real_launch
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
-        self.assertEqual(seen, [game.run])
-        self.assertIsNotNone(proc.poll(), "Stop left the game running")
-        self.assertTrue(app.cards["grid"].state.get_text().startswith("Stopped"))
-
-    def check_every_tile_is_inside_its_shelf(self, app):
-        # A tile placed outside its shelf would be cut off or push the window wider.
-        for width in (1240, 900, 1900, 2200):
-            settle(width)
-            for shelf in app.sections.values():
-                wd, ht = shelf.get_allocated_width(), shelf.get_allocated_height()
-                for card in shelf.cards:
-                    x, y = card.translate_coordinates(shelf, 0, 0)
-                    self.assertTrue(0 <= x and x + card.get_allocated_width() <= wd,
-                                    (width, card.game.slug, x, wd))
-                    self.assertTrue(0 <= y and y + card.get_allocated_height() <= ht,
-                                    (width, card.game.slug, y, ht))
-
-
-
-class LaunchTest(unittest.TestCase):
+class Scratch(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
-        self.log = self.dir / "run.log"
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
 
-    def test_launch_runs_make_run_and_logs_output(self):
-        (self.dir / "Makefile").write_text("run:\n\t@echo started SAVE=$(SAVE)\n\tsleep 30\n")
-        proc = launcher.launch(self.dir, self.log, ["make", "run"])
-        try:
-            launcher.wait_for_log(self.log, "started")
-            self.assertIn("started SAVE=", self.log.read_text())
-        finally:
-            launcher.stop(proc)
-        self.assertIsNotNone(proc.poll())
 
-    def test_fresh_save_passes_make_variable(self):
-        (self.dir / "Makefile").write_text("run:\n\t@echo SAVE=$(SAVE)\n\tsleep 30\n")
-        proc = launcher.launch(self.dir, self.log, ["make", "run", "SAVE=fresh"])
-        try:
-            launcher.wait_for_log(self.log, "SAVE=fresh")
-            self.assertIn("SAVE=fresh", self.log.read_text())
-        finally:
-            launcher.stop(proc)
+class PlatformTest(unittest.TestCase):
+    def test_targets_are_spelt_the_same_on_every_os(self):
+        self.assertEqual(_platform.target("linux", "x86_64"), "linux-x86_64")
+        self.assertEqual(_platform.target("linux", "aarch64"), "linux-arm64")
+        self.assertEqual(_platform.target("win32", "AMD64"), "windows-x86_64")
+        self.assertEqual(_platform.target("darwin", "arm64"), "macos-arm64")
+        self.assertIn(_platform.target(), _platform.TARGETS)
 
-    def test_stop_ends_the_whole_process_group(self):
-        # `make run` pipes through tee in the real games, so the child must die too.
-        (self.dir / "Makefile").write_text("run:\n\t@sleep 301 | tee\n")
-        proc = launcher.launch(self.dir, self.log, ["make", "run"])
-        launcher.wait_for_log(self.log, "")  # give make a moment to spawn
-        launcher.stop(proc)
-        self.assertIsNotNone(proc.poll())
-        out = launcher.run(["pgrep", "-f", "sleep 301"]).stdout
-        self.assertEqual(out.strip(), "", "a child of make survived the stop")
+    def test_home_can_be_moved(self):
+        env = dict(os.environ, BLACKMETAL_HOME="/tmp/opencode/nowhere")
+        self.assertEqual(_platform.default_home().name, NAME)
+        self.assertEqual(Path(env["BLACKMETAL_HOME"]).name, "nowhere")
+
+
+class CatalogTest(Scratch):
+    def test_a_manifest_parses_and_resolves_against_its_own_location(self):
+        path = write(self.dir / "m" / "games.json", manifest(cover=["c/a.png"]))
+        (game,) = catalog.load_manifest(path)
+        build = game.build()
+        self.assertEqual(game.builds, {TARGET: build})
+        self.assertEqual((game.cover, game.exec), ((str(self.dir / "m" / "c" / "a.png"),), ()))
+
+    def test_a_build_for_another_machine_is_kept_under_its_own_key(self):
+        (game,) = catalog.parse_manifest(manifest(targets=(TARGET, OTHER)))
+        self.assertEqual(set(game.builds), {TARGET, OTHER})
+        self.assertIsNone(catalog.parse_manifest(manifest(targets=(OTHER,)))[0].build())
+
+    def test_urls_are_joined_onto_a_web_manifest(self):
+        (game,) = catalog.parse_manifest(manifest(), "https://example.test/x/games.json")
+        self.assertEqual(game.builds[TARGET].url, "https://example.test/x/alpha-1.0.0.zip")
+
+    def test_bad_manifests_say_what_is_wrong(self):
+        for text, why in (("not json", "not JSON"), ('{"schema": 1}', "schema must be 2"),
+                          (manifest(slug="Bad Slug"), "slug"), (manifest().replace("#ff7a1a", "red"), "accent"),
+                          (manifest().replace("0" * 64, "zz"), "sha256"),
+                          ('{"schema": 2, "games": [{"slug": "a", "title": "A", "accent": "#000000"}]}',
+                           "neither builds nor path")):
+            with self.subTest(why), self.assertRaisesRegex(catalog.ManifestError, why):
+                catalog.parse_manifest(text)
+
+    def test_a_slug_listed_twice_is_refused(self):
+        two = json.loads(manifest())
+        two["games"].append(dict(two["games"][0]))
+        with self.assertRaisesRegex(catalog.ManifestError, "twice"):
+            catalog.parse_manifest(json.dumps(two))
+
+    def test_merge_lets_the_published_catalogue_replace_a_game_and_keeps_the_rest(self):
+        extra = json.loads(manifest("a"))
+        extra["games"].append({"slug": "b", "title": "B", "accent": "#000000", "path": "b"})
+        shipped = catalog.parse_manifest(json.dumps(extra))
+        published = catalog.parse_manifest(manifest("a", "2.0.0"))
+        merged = catalog.merge(shipped, published)
+        self.assertEqual([(g.slug, g.builds[TARGET].version if g.builds else None) for g in merged],
+                         [("a", "2.0.0"), ("b", None)])
+
+    def test_a_game_whose_folder_is_gone_is_not_listed(self):
+        games = catalog.parse_manifest(manifest("a", path="missing", **{"builds": {}}), str(self.dir))
+        self.assertEqual(catalog.listed(games), [])
+        (self.dir / "here").mkdir()
+        games = catalog.parse_manifest(manifest("a", path="here", **{"builds": {}}), str(self.dir))
+        self.assertEqual(catalog.listed(games), games)
+
+    def test_the_shipped_catalogue_reads(self):
+        games = catalog.load_manifest()
+        self.assertEqual(len({g.slug for g in games}), len(games))
+        for g in games:
+            self.assertEqual(status(Item(g), TARGET), "ready", g.slug)
+            self.assertTrue(Item(g).covers(), g.slug)
+
+
+class LibraryTest(Scratch):
+    def library(self):
+        self.path = self.dir / "library.json"
+        write(self.path, json.dumps({"games": [
+            {"kind": "manual", "slug": "old", "title": "OLD", "dir": str(self.dir), "exec": ["old"]}]}))
+        return Library(self.dir)
+
+    def test_records_are_read_back_as_they_were_saved(self):
+        lib = self.library()
+        self.assertEqual((lib.get("old").kind, lib.get("old").exec), ("manual", ("old",)))
+        record = lib.add_manual("A Game", self.dir, ["run"])
+        again = Library(self.dir)
+        self.assertEqual(again.get("old").exec, ("old",))
+        self.assertEqual(again.get(record.slug).title, "A Game")
+
+    def test_two_games_with_one_name_get_their_own_slugs(self):
+        lib = self.library()
+        first, second = lib.add_manual("Grid", self.dir), lib.add_manual("Grid", self.dir)
+        self.assertEqual((first.slug, second.slug), ("grid", "grid-2"))
+
+    def test_a_downloaded_game_is_remembered_with_its_version_and_forgotten(self):
+        lib = Library(self.dir)
+        (game,) = catalog.parse_manifest(manifest())
+        lib.mark_installed(game, self.dir / "games/alpha", "1.0.0")
+        (self.dir / "games/alpha").mkdir(parents=True)
+        self.assertEqual(status(Item(game, Library(self.dir).get("alpha"))), "ready")
+        lib.remove("alpha")
+        self.assertEqual(Library(self.dir).records, {})
+
+    def test_an_installed_game_is_ready_then_out_of_date(self):
+        (old,) = catalog.parse_manifest(manifest(version="1.0.0"))
+        (new,) = catalog.parse_manifest(manifest(version="2.0.0"))
+        self.assertEqual(status(Item(new)), "install")
+        item = Item(new, Library.mark_installed(Library(self.dir), old, self.dir, "1.0.0"))
+        self.assertEqual(status(item), "update")
+        self.assertEqual(state_line(item), ("Update available \u00b7 v2.0.0 (v1.0.0 installed)", False))
+        self.assertEqual(state_line(item, running=True)[0], "\u25cf Running \u00b7 v2.0.0 (v1.0.0 installed)")
+
+    def test_a_release_that_is_not_for_this_machine(self):
+        (game,) = catalog.parse_manifest(manifest(targets=(OTHER,)))
+        self.assertEqual(status(Item(game)), "unavailable")
+        self.assertIn(TARGET, state_line(Item(game))[0])
+
+    def test_a_folder_added_by_hand_that_is_gone(self):
+        gone = Library(self.dir).add_manual("Gone", self.dir / "nope", ["x"])
+        self.assertEqual(status(Item(None, gone)), "missing")
+
+    def test_a_download_that_has_been_deleted_offers_itself_again(self):
+        (game,) = catalog.parse_manifest(manifest())
+        record = Library(self.dir).mark_installed(game, self.dir / "games/alpha", "1.0.0")
+        self.assertEqual(status(Item(game, record)), "install")
+        (self.dir / "games/alpha").mkdir(parents=True)
+        self.assertEqual(status(Item(game, record)), "ready")
+
+    def test_a_descriptor_in_the_folder_names_the_start_command_and_the_cover(self):
+        game_dir = self.dir / "g"
+        write(game_dir / "blackmetal.json", json.dumps(
+            {"title": "Real Name", "accent": "#123456", "note": "From the folder.",
+             "exec": ["bin", "game"], "cover": ["art.png"]}))
+        write(game_dir / "art.png", "x")
+        item = Item(None, Library(self.dir).add_manual("g", game_dir))
+        self.assertEqual((item.title(), item.accent(), item.note()), ("Real Name", "#123456", "From the folder."))
+        self.assertEqual(item.command(), ["bin", "game"])
+        self.assertEqual(item.covers()[0], str(game_dir / "art.png"))
+
+    def test_an_obvious_start_script_is_found_and_nothing_invented(self):
+        write(self.dir / "run.sh", "#!/bin/sh\n")
+        self.assertEqual(guess_command(self.dir), ["run.sh"])
+        self.assertEqual(guess_command(self.dir / "nope"), [])
+        (self.dir / "Grid.app/Contents/MacOS").mkdir(parents=True)
+        write(self.dir / "Grid.app/Contents/Info.plist", plist("GridBin"))
+        self.assertEqual(guess_command(self.dir / "Grid.app"), ["Contents/MacOS/GridBin"])
+
+
+def plist(executable):
+    import plistlib
+    return plistlib.dumps({"CFBundleExecutable": executable}).decode()
+
+
+class DownloadTest(Scratch):
+    def serve(self, payload, headers=()):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                start = int(self.headers.get("Range", "bytes=0-").replace("bytes=", "").split("-")[0])
+                self.send_response(206 if start else 200)
+                self.send_header("Content-Length", str(len(payload) - start))
+                for key, value in headers:
+                    self.send_header(key, value)
+                self.end_headers()
+                self.wfile.write(payload[start:])
+                del self.path
+
+            def log_message(self, *_):
+                pass
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}/game.zip"
+
+    def zip_of(self, files, mode="w"):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, mode) as z:
+            for name, data in files.items():
+                z.writestr(name, data)
+        return buf.getvalue()
+
+    def test_a_download_is_checked_and_put_in_place(self):
+        payload = b"release"
+        seen = []
+        dest = self.dir / "d" / "game.zip"
+        download.fetch(self.serve(payload), dest, sha256(payload), progress=lambda d, t: seen.append((d, t)))
+        self.assertEqual(dest.read_bytes(), payload)
+        self.assertEqual(seen[-1], (len(payload), len(payload)))
+
+    def test_a_file_that_does_not_match_its_checksum_is_discarded(self):
+        dest = self.dir / "game.zip"
+        with self.assertRaises(download.ChecksumError):
+            download.fetch(self.serve(b"tampered"), dest, "0" * 64)
+        self.assertFalse(dest.exists())
+        self.assertFalse(dest.with_name("game.zip.part").exists())
+
+    def test_an_interrupted_download_continues(self):
+        payload = b"0123456789" * 1000
+        url = self.serve(payload)
+        dest = self.dir / "game.zip"
+        dest.with_name("game.zip.part").write_bytes(payload[:4000])
+        download.fetch(url, dest, sha256(payload), resume=True)
+        self.assertEqual(dest.read_bytes(), payload)
+
+    def test_an_archive_is_unpacked_and_a_single_top_folder_lifted(self):
+        archive = self.dir / "a.zip"
+        archive.write_bytes(self.zip_of({"alpha-1.0.0/alpha": "#!/bin/sh\n", "alpha-1.0.0/data/x": "1"}))
+        dest = download.install(archive, self.dir / "games" / "alpha")
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["alpha", "data"])
+
+    def test_an_update_replaces_the_old_files_whole(self):
+        dest = self.dir / "games" / "alpha"
+        archive = self.dir / "a.zip"
+        archive.write_bytes(self.zip_of({"old.txt": "1"}))
+        download.install(archive, dest)
+        archive.write_bytes(self.zip_of({"new.txt": "2"}))
+        download.install(archive, dest)
+        self.assertEqual([p.name for p in dest.iterdir()], ["new.txt"])
+        self.assertFalse((self.dir / "games" / "alpha.old").exists())
+
+    def test_a_mac_bundle_is_left_whole(self):
+        archive = self.dir / "a.zip"
+        archive.write_bytes(self.zip_of({"Alpha.app/Contents/MacOS/Alpha": "#!/bin/sh\n"}))
+        dest = download.install(archive, self.dir / "games" / "alpha")
+        self.assertEqual([p.name for p in dest.iterdir()], ["Alpha.app"])
+
+    def test_an_archive_writing_outside_its_folder_is_refused(self):
+        archive = self.dir / "a.zip"
+        archive.write_bytes(self.zip_of({"../../escape.sh": "x"}))
+        with self.assertRaises(download.UnsafeArchive):
+            download.install(archive, self.dir / "games" / "alpha")
+        self.assertFalse((self.dir / "escape.sh").exists())
+
+    def test_a_tarball_unpacks_with_its_permissions(self):
+        script = self.dir / "build" / "alpha"
+        write(script, "#!/bin/sh\n")
+        script.chmod(0o755)
+        archive = self.dir / "a.tar.gz"
+        with tarfile.open(archive, "w:gz") as t:
+            t.add(script, arcname="alpha")
+        download.install(archive, self.dir / "games" / "alpha")
+        self.assertTrue(os.access(self.dir / "games" / "alpha" / "alpha", os.X_OK))
+
+
+@unittest.skipUnless(_platform.LINUX, "the Linux desktop entry")
+class RegistryTest(Scratch):
+    def registry(self):
+        self.apps = self.dir / "xdg" / "applications"
+        return registry.Registry(self.dir, self.apps)
+
+    def entry(self, slug="alpha", title="Alpha", icon=None):
+        return registry.AppEntry(slug, title, ("/usr/bin/python3", "/l/launcher.py", "--run", slug), icon)
+
+    def test_each_game_gets_a_desktop_entry_with_an_absolute_icon(self):
+        icon = write(self.dir / "icons" / "alpha.png", "png")
+        self.registry().sync([self.entry(icon=icon)])
+        text = (self.apps / "blackmetal-alpha.desktop").read_text()
+        self.assertIn("Name=Alpha\n", text)
+        self.assertIn("Exec=/usr/bin/python3 /l/launcher.py --run alpha\n", text)
+        self.assertIn(f"Icon={self.dir}/icons/alpha.png\n", text)
+        self.assertEqual(json.loads((self.dir / "registry.json").read_text()),
+                         {"alpha": str(self.apps / "blackmetal-alpha.desktop")})
+
+    def test_a_game_that_is_gone_leaves_the_menu(self):
+        icon = write(self.dir / "icons" / "alpha.png", "png")
+        self.registry().sync([self.entry(icon=icon)])
+        self.registry().sync([])
+        self.assertEqual(list(self.apps.iterdir()), [])
+        self.assertFalse((self.dir / "icons" / "alpha.png").exists())
+
+    def test_a_sync_that_fails_half_way_is_retried_on_the_next_one(self):
+        self.registry().sync([self.entry()])
+        Path(self.dir / "registry.json").write_text("{")
+        self.registry().sync([self.entry(slug="beta", title="Beta")])
+        self.assertTrue((self.apps / "blackmetal-beta.desktop").is_file())
+
+
+class ExecLineTest(unittest.TestCase):
+    def test_arguments_with_reserved_characters_are_escaped(self):
+        line = registry.desktop_exec(["/opt/a b/game", "it's", "50%; done", "plain"])
+        self.assertEqual(line, "/opt/a b/game it\\'s 50\\%\\; done plain")
+
+
+class ProcessTest(Scratch):
+    def test_a_program_named_without_a_path_is_run_from_the_games_folder(self):
+        # `run.sh` on its own would be looked up on PATH, and the game would not start.
+        write(self.dir / "run.sh", "#!/bin/sh\necho from the folder\n")
+        self.assertEqual(process.resolve(["run.sh", "--full"], self.dir), [str(self.dir / "run.sh"), "--full"])
+        self.assertEqual(process.resolve(["make", "run"], self.dir), ["make", "run"])
+        self.assertEqual(process.resolve(["bin/game"], self.dir), ["bin/game"])
+
+    def game(self, makefile):
+        write(self.dir / "Makefile", makefile)
+        return process.launch(["make", "run"], self.dir, self.dir / "run.log")
 
     SIDECAR = ("#!/usr/bin/env python3\nimport signal, time\n"
                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(300)\n")
-    FAKE_GODOT = """#!/usr/bin/env python3
+    FAKE_GAME = """#!/usr/bin/env python3
 import subprocess, sys, time
-# Like Godot: start the sidecar in its own session, then keep running.
+# Like a game with a helper of its own: start it in a session of its own, then keep running.
 subprocess.Popen([sys.executable, sys.argv[1], "saves"], start_new_session=True)
 time.sleep(300)
 """
 
-    def make_fake_game(self):
-        sidecar = self.dir / "godot" / "sidecar"
-        sidecar.mkdir(parents=True)
-        bridge = sidecar / "bridge.mjs"
-        bridge.write_text(self.SIDECAR)
-        godot = self.dir / "fake_godot.py"
-        godot.write_text(self.FAKE_GODOT)
-        (self.dir / "Makefile").write_text(f"run:\n\t@python3 {godot} {bridge}\n")
+    def fake(self, sleep=300):
+        bridge = write(self.dir / "bridge.py", self.SIDECAR)
+        game = write(self.dir / "fake.py", self.FAKE_GAME)
+        write(self.dir / "Makefile", f"run:\n\t@python3 {game} {bridge}\n")
         return bridge
 
-    def test_stop_ends_a_sidecar_that_left_the_process_group(self):
-        bridge = self.make_fake_game()
-        proc = launcher.launch(self.dir, self.log, ["make", "run"])
-        self.assertTrue(launcher.wait_for_pids(self.dir), "the fake sidecar never started")
-        before = launcher.sidecar_pids(self.dir)
-        self.assertEqual(len(before), 1)
-        launcher.stop(proc, self.dir)
-        self.assertIsNotNone(proc.poll())
-        self.assertEqual(launcher.sidecar_pids(self.dir), [], "the sidecar survived the stop")
+    def sidecars(self, path):
+        out = process._run(["pgrep", "-f", f"python3 {path} saves"]).split()
+        return [int(p) for p in out if int(p) not in (os.getpid(), os.getppid())]
 
-    def test_stop_leaves_another_sessions_sidecar_alone(self):
-        # Same game folder, but started by someone else: must survive our Stop.
-        bridge = self.make_fake_game()
-        (self.dir / "Makefile").write_text("run:\n\t@sleep 306\n")
-        theirs = subprocess.Popen([sys.executable, str(bridge), "saves"], start_new_session=True)
+    @unittest.skipIf(_platform.WINDOWS, "a POSIX process group")
+    def test_launch_runs_the_command_and_logs_its_output(self):
+        proc = self.game("run:\n\t@echo started\n\tsleep 300\n")
+        try:
+            self.assertTrue(wait_until(lambda: "started" in proc.log.read_text()))
+            self.assertTrue(proc.running())
+        finally:
+            proc.stop()
+        self.assertFalse(proc.running())
+
+    @unittest.skipIf(_platform.WINDOWS, "a POSIX process group")
+    def test_stop_ends_the_whole_process_group(self):
+        # `make run` pipes through tee in the real games, so the child must die too.
+        proc = self.game("run:\n\t@sleep 301 | tee\n")
+        time.sleep(0.3)
+        proc.stop()
+        self.assertFalse(proc.running())
+        self.assertTrue(wait_until(lambda: not process._run(["pgrep", "-f", "sleep 301"]).strip()))
+
+    @unittest.skipIf(_platform.WINDOWS, "a POSIX process group")
+    def test_stop_ends_a_helper_that_left_the_process_group(self):
+        bridge = self.fake()
+        proc = process.launch(["make", "run"], self.dir, self.dir / "run.log")
+        self.assertTrue(wait_until(lambda: self.sidecars(bridge)), "the helper never started")
+        proc.stop()
+        self.assertTrue(wait_until(lambda: not self.sidecars(bridge)), "the helper survived the stop")
+
+    @unittest.skipIf(_platform.WINDOWS, "a POSIX process group")
+    def test_stop_leaves_another_sessions_helper_alone(self):
+        bridge = self.fake()
+        write(self.dir / "Makefile", "run:\n\t@sleep 306\n")
+        theirs = subprocess.Popen([sys.executable, bridge, "saves"], start_new_session=True)
         self.addCleanup(theirs.kill)
-        launcher.wait_for_pids(self.dir)
-        proc = launcher.launch(self.dir, self.log, ["make", "run"])
-        launcher.stop(proc, self.dir)
-        self.assertIsNone(theirs.poll(), "another session's sidecar was killed")
-        self.assertEqual(launcher.sidecar_pids(self.dir), [theirs.pid])
+        proc = process.launch(["make", "run"], self.dir, self.dir / "run.log")
+        proc.stop()
+        self.assertIsNone(theirs.poll(), "another session's helper was killed")
 
-    def test_stop_on_already_exited_process_is_harmless(self):
-        (self.dir / "Makefile").write_text("run:\n\t@true\n")
-        proc = launcher.launch(self.dir, self.log, ["make", "run"])
-        proc.wait()
-        launcher.stop(proc)
+    def test_stop_on_an_exited_game_is_harmless(self):
+        proc = self.game("run:\n\t@true\n")
+        proc.proc.wait()
+        proc.stop()
+
+
+class ControllerTest(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.apps = self.dir / "xdg" / "applications"
+
+    def controller(self, slug="alpha", version="1.0.0", **extra):
+        write(self.dir / "games.json", manifest(slug, version, **extra))
+        controller = Controller(self.dir / "home", str(self.dir / "games.json"))
+        controller.registry.apps = self.apps
+        return controller
+
+    def test_install_downloads_unpacks_remembers_and_registers(self):
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w") as z:
+            z.writestr("alpha-1.0.0/alpha", "#!/bin/sh\n")
+        payload = payload.getvalue()
+        box = io.BytesIO()
+        with zipfile.ZipFile(box, "w") as z:
+            z.writestr("alpha-1.0.0/alpha", "#!/bin/sh\n")
+        payload = box.getvalue()
+        served = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                served["url"] = self.path
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *_):
+                pass
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        text = json.loads(manifest())
+        text["games"][0]["builds"][TARGET].update(url=f"http://127.0.0.1:{server.server_port}/alpha-1.0.0.zip",
+                                                  sha256=sha256(payload))
+        write(self.dir / "games.json", json.dumps(text))
+        controller = Controller(self.dir / "home", str(self.dir / "games.json"))
+        controller.registry.apps = self.apps
+        controller.prepare()
+        self.assertEqual(status(controller.item("alpha")), "install")
+        controller.install("alpha")
+        self.assertTrue(wait_until(lambda: "alpha" not in controller.busy))
+        self.assertEqual(status(controller.item("alpha")), "ready")
+        self.assertTrue((self.dir / "home" / "games" / "alpha" / "alpha").is_file())
+        self.assertTrue(wait_until(lambda: (self.apps / "blackmetal-alpha.desktop").is_file()))
+
+    def test_a_published_game_still_starts_from_the_menu_without_the_network(self):
+        # The window reads the published catalogue; `--run` is another process and does not.
+        controller = self.controller()
+        controller.save_catalogue(catalog.parse_manifest(manifest("beta")))
+        later = Controller(self.dir / "home", str(self.dir / "not-there.json"))
+        later.prepare()
+        self.assertEqual(status(later.item("beta")), "install")
+        later.library.mark_installed(
+            next(g for g in later.catalogue if g.slug == "beta"), self.dir / "home" / "games" / "beta", "1.0.0")
+        (self.dir / "home" / "games" / "beta").mkdir(parents=True)
+        self.assertEqual((status(later.item("beta")), later.item("beta").command()), ("ready", ["beta"]))
+        self.assertTrue(later.item("beta").playable())
+
+    def test_uninstall_removes_files_record_and_entry(self):
+        controller = self.controller()
+        controller.prepare()
+        game = next(g for g in controller.catalogue if g.slug == "alpha")
+        (self.dir / "home" / "games" / "alpha").mkdir(parents=True)
+        write(self.dir / "home" / "games" / "alpha" / "alpha", "#!/bin/sh\n")
+        controller.library.mark_installed(game, self.dir / "home" / "games" / "alpha", "1.0.0")
+        controller.sync_registry(wait=True)
+        self.assertTrue((self.apps / "blackmetal-alpha.desktop").is_file())
+        controller.uninstall("alpha")
+        self.assertTrue(wait_until(lambda: not (self.apps / "blackmetal-alpha.desktop").exists()))
+        self.assertFalse((self.dir / "home" / "games" / "alpha").exists())
+        self.assertEqual(controller.item("alpha").record, None)
+
+    def test_uninstall_never_deletes_a_folder_the_user_added(self):
+        controller = self.controller()
+        controller.prepare()
+        write(self.dir / "mine" / "run.sh", "#!/bin/sh\n")
+        controller.add_manual(str(self.dir / "mine"), "Mine", ["run.sh"])
+        controller.uninstall("mine")
+        self.assertIsNone(controller.item("mine"))
+        self.assertTrue((self.dir / "mine" / "run.sh").is_file())
+
+    def test_a_game_added_by_hand_is_listed_playable_and_registered(self):
+        folder = self.dir / "my game"
+        write(folder / "run.sh", "#!/bin/sh\n")
+        controller = self.controller()
+        controller.prepare()
+        record = controller.add_manual(str(folder), "My Game", ["run.sh"])
+        item = controller.item(record.slug)
+        self.assertEqual((status(item), item.command()), ("ready", ["run.sh"]))
+        self.assertEqual(state_line(item), ("Added by hand", False))
+        controller.forget(record.slug)
+        self.assertIsNone(controller.item(record.slug))
+        self.assertEqual([p.name for p in folder.iterdir()], ["run.sh"])
+
+    def test_start_and_stop(self):
+        folder = self.dir / "g"
+        write(folder / "run.sh", "#!/bin/sh\nsleep 300\n")
+        controller = self.controller()
+        controller.prepare()
+        controller.add_manual(str(folder), "G", ["sh", "run.sh"])
+        controller.start("g")
+        self.assertTrue(controller.running("g"))
+        controller.stop("g")
+        self.assertFalse(controller.running("g"))
+        self.assertTrue(wait_until(lambda: not process._run(["pgrep", "-f", "sleep 300"]).strip()))
+
+    def test_a_running_game_is_never_installed_over(self):
+        controller = self.controller()
+        controller.prepare()
+        controller.library.add_manual("alpha", self.dir, ["sleep", "300"])
+        controller.start("alpha")
+        try:
+            controller.install("alpha")
+            time.sleep(0.2)
+            self.assertNotIn("alpha", controller.busy)
+        finally:
+            controller.stop("alpha")
+        self.assertTrue(wait_until(lambda: not controller.running("alpha")))
+
+
+
+class WindowTest(unittest.TestCase):
+    """The real window, offscreen."""
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        from blackmetal.ui import art
+        from blackmetal.ui.window import QSS
+        cls.app = QApplication.instance() or QApplication([])
+        art.load_fonts()
+        cls.app.setStyleSheet(QSS)
+
+    def build(self, folder):
+        from blackmetal.ui.window import Window
+        write(folder / "games.json", manifest(targets=(TARGET, OTHER), **{"note": "N" * 400}))
+        controller = Controller(folder / "home", str(folder / "games.json"))
+        controller.bundled = catalog.parse_manifest(Path(folder / "games.json").read_text(), str(folder))
+        controller.catalogue = controller.bundled
+        local = controller.library.add_manual("Local", folder, ["true"])
+        folder.mkdir(parents=True, exist_ok=True)
+        window = Window(controller)
+        window.show()
+        self.app.processEvents()
+        return window, controller, local
+
+    def test_tiles_follow_the_window_width_and_keep_their_size(self):
+        dir_ = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, dir_, ignore_errors=True)
+        window, controller, local = self.build(dir_)
+        tiles = window.grid.tiles
+        by_slug = {t.slug: t for t in tiles}
+        self.assertEqual(sorted(by_slug), ["alpha", "local"])
+        for width, per_row in ((1240, 2), (900, 2), (1900, 3)):
+            window.resize(width, 880)
+            for _ in range(4):
+                self.app.processEvents()
+            self.assertEqual(window.grid.width(), window.view.viewport().width())
+            first_row = [t for t in tiles if t.y() == 0]
+            width_now = window.grid.width()
+            n = min(per_row, len(tiles))
+            self.assertEqual(len(first_row), n, width)
+            for t in tiles:
+                self.assertEqual((t.width(), t.height()), (402, 438))
+                self.assertTrue(0 <= t.x() and t.x() + t.width() <= width_now, (width, t.slug))
+                self.assertTrue(0 <= t.y() and t.y() + t.height() <= window.grid.height(), (width, t.slug))
+            from blackmetal.ui.art import columns
+            self.assertEqual(first_row[0].x(), (width_now - columns(width_now) * 402) // 2, width)  # the rows are centred
+        window.close()
+
+    def test_a_game_that_is_not_installed_offers_install(self):
+        dir_ = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, dir_, ignore_errors=True)
+        window, controller, local = self.build(dir_)
+        alpha = window.tile("alpha")
+        self.assertEqual([alpha.row.itemAt(i).widget().text() for i in range(alpha.row.count())], ["INSTALL"])
+        self.assertIsNone(window.tile("nowhere"))
+        window.close()
+
+    def row_texts(self, tile):
+        return [tile.row.itemAt(i).widget().text() for i in range(tile.row.count())]
+
+    def test_an_out_of_date_game_offers_update_beside_play(self):
+        dir_ = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, dir_, ignore_errors=True)
+        write(dir_ / "games.json", manifest(version="2.0.0"))
+        controller = Controller(dir_ / "home", str(dir_ / "games.json"))
+        (dir_ / "home" / "games" / "alpha").mkdir(parents=True)
+        controller.library.mark_installed(
+            catalog.parse_manifest(manifest(version="1.0.0"))[0], dir_ / "home" / "games" / "alpha", "1.0.0")
+        controller.bundled = catalog.parse_manifest(Path(dir_ / "games.json").read_text(), str(dir_))
+        controller.catalogue = list(controller.bundled)
+        from blackmetal.ui.window import Window
+        window = Window(controller)
+        tile = window.tile("alpha")
+        self.assertEqual(self.row_texts(tile), ["PLAY", "STOP", "LOG", "OPEN", "UPDATE", "\u22ef"])
+        self.assertTrue(tile.row.itemAt(0).widget().isEnabled(), "the old release still plays")
+        self.assertIn("Update available", tile.state.text())
+        window.close()
+
+    def test_the_add_dialog_fills_in_the_name_and_the_command_from_the_folder(self):
+        from blackmetal.ui.window import AddGameDialog
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        write(folder / "run.sh", "#!/bin/sh\n")
+        dialog = AddGameDialog(None, str(folder))
+        self.assertEqual(dialog.values()[:2], (str(folder), folder.name))
+        self.assertEqual(dialog.values()[2], ["run.sh"])
+        dialog.command.setText('bin/game --save "my save"')
+        self.assertEqual(dialog.values()[2], ["bin/game", "--save", "my save"])
+
+
+class NameTest(unittest.TestCase):
+    def test_the_launcher_is_named_blackmetal(self):
+        self.assertEqual(NAME, "BLACKMETAL")
+        here = Path(catalog.PACK)
+        for name in ("launcher.py", "README.md", "Makefile", "blackmetal-launcher", "games.json"):
+            text = (here / name).read_text()
+            self.assertNotIn("COBANANA", text, name)
+            self.assertNotIn("cobanana-launcher", text, name)
+
+    def test_there_is_no_worktree_shelf_any_more(self):
+        text = Path(catalog.PACK / "games.json").read_text()
+        self.assertNotIn("variant", text)
+        self.assertNotIn("worktree", text.lower())
 
 
 if __name__ == "__main__":
