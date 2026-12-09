@@ -690,39 +690,49 @@ class Stage(QWidget):
         return r.translated(0, self.rail_dy)
 
     def paint_rail(self, p):
-        """The tiles and their titles run off both window edges and fade out over the outer part of the
-        side margin (drawn in a band of their own, then faded); a title that is not whole is not drawn."""
+        """The tiles run off both window edges and fade out over the outer part of the side margin. The
+        middle is painted straight onto the window; each edge zone that a tile reaches into is painted
+        in a small image of its own, faded, and laid over (a whole-width band cost too much per frame).
+        A title that is not whole is not drawn."""
         m, L = self.m, self.lay
         ra = self.rail_alpha
         dx = L.scroll - self.scroll
+        lo, hi = lay.rail_band(m)
         top = max(0, round(L.rects["tile_top"] - LIFT * m.s - 8))
-        dpr = self.dpr
-        band = QImage(round(m.w * dpr), round((m.h - top) * dpr), QImage.Format.Format_ARGB32_Premultiplied)
-        band.setDevicePixelRatio(dpr)
-        band.fill(Qt.GlobalColor.transparent)
-        b = QPainter(band)
-        b.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        b.translate(0, -top)
-        b.setOpacity(ra)
-        for i, item in enumerate(self.items):
-            self.paint_tile(b, i, item, ra)
-        self.paint_add_tile(b, len(self.items), ra)
-        b.setOpacity(1.0)
+        rects = [self.tile_rect(i) for i in range(len(self.items) + 1)]
+
+        def tiles(q):
+            q.setOpacity(ra)
+            for i, item in enumerate(self.items):
+                self.paint_tile(q, i, item, ra)
+            self.paint_add_tile(q, len(self.items), ra)
+            q.setOpacity(1.0)
+
+        p.save()
+        p.setClipRect(QRectF(lo, 0, hi - lo, m.h))
+        tiles(p)
+        p.restore()
+        for x0, x1, fade_in in ((0.0, lo, True), (hi, float(m.w), False)):
+            if not any(r.right() > x0 and r.left() < x1 for r in rects):
+                continue
+            band = QImage(round((x1 - x0) * self.dpr), round((m.h - top) * self.dpr), QImage.Format.Format_ARGB32_Premultiplied)
+            band.setDevicePixelRatio(self.dpr)
+            band.fill(Qt.GlobalColor.transparent)
+            b = QPainter(band)
+            b.translate(-x0, -top)
+            tiles(b)
+            b.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            fade = QLinearGradient(x0, 0, x1, 0)
+            fade.setColorAt(0.0, QColor(0, 0, 0, 0 if fade_in else 255))
+            fade.setColorAt(1.0, QColor(0, 0, 0, 255 if fade_in else 0))
+            b.fillRect(QRectF(x0, top, x1 - x0, m.h - top), fade)
+            b.end()
+            p.drawImage(QPointF(x0, top), band)
         for rec in L.recs:
             if rec.group == "rail" and rec.kind in ("rail", "rail_peek"):
                 a = lay.rail_title_alpha(m, rec.rect.translated(dx, 0))
                 if a > 0:
-                    self.paint_recs(b, [rec], ra * a, self.rail_dy, dx)
-        lo, hi = lay.rail_band(m)
-        b.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
-        fade = QLinearGradient(0, 0, m.w, 0)
-        fade.setColorAt(0.0, QColor(0, 0, 0, 0))
-        fade.setColorAt(lo / m.w, QColor(0, 0, 0, 255))
-        fade.setColorAt(hi / m.w, QColor(0, 0, 0, 255))
-        fade.setColorAt(1.0, QColor(0, 0, 0, 0))
-        b.fillRect(QRectF(0, top, m.w, m.h - top), fade)
-        b.end()
-        p.drawImage(QPointF(0, top), band)
+                    self.paint_recs(p, [rec], ra * a, self.rail_dy, dx)
         for rec in L.recs:  # the header and the notice stand still
             if rec.group == "rail" and rec.kind not in ("rail", "rail_peek") and not rec.control:
                 self.paint_recs(p, [rec], ra, self.rail_dy)
