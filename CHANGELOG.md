@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-10
 
 - New look: one painted window for the whole launcher. The picture of the selected game fills
   the window and changes with a short fade; the games sit in a row of tiles below it.

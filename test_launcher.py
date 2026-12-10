@@ -882,7 +882,7 @@ class TextTest(unittest.TestCase):
         self.assertEqual(model.wrap(text, self.fm, 300, 1)[0][-1], "\u2026")
 
     def test_a_path_is_cut_between_folders_and_keeps_the_last_ones_whole(self):
-        path = "/tmp/claude-1000/s/477787094828/scratchpad/home/rig3/gone/circuits"
+        path = "/tmp/blackmetal-scratch/home/rig3/gone/circuits"
         sep_parts = path.split("/")
         for width in (150, 230, 300):
             cut = model.elide_path(path, self.fm, width)
@@ -2001,6 +2001,13 @@ class GradeTest(Scratch):
         self.assertEqual(model.tile_dark(model.DIM, 0.8), 0.70)
         self.assertEqual(model.tile_dark(model.DIM, 0.3), model.DIM)
         self.assertEqual(model.tile_dark(model.DIM_UNAVAILABLE, 0.8), 0.70)
+
+
+class VersionTest(unittest.TestCase):
+    def test_the_version_in_the_code_is_the_one_the_changelog_ends_on(self):
+        from blackmetal import VERSION
+        first = next(l for l in (catalog.PACK / "CHANGELOG.md").read_text().splitlines() if l.startswith("## "))
+        self.assertTrue(first.startswith(f"## {VERSION} "), (VERSION, first))
 
 
 if __name__ == "__main__":
