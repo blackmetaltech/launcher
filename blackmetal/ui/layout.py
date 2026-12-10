@@ -319,7 +319,7 @@ NARROW_TO_MORE = ("log", "folder")
 def buttons_for(view, narrow):
     """The buttons of the action row, primary first: (key, label, kind). Narrow windows move Log and
     Open folder into More."""
-    out = [("primary", view.primary, view.primary_kind)]
+    out = [("primary", view.primary, view.primary_kind)] if view.primary else []
     for key in view.buttons:
         if narrow and key in NARROW_TO_MORE:
             continue

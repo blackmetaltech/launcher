@@ -173,6 +173,8 @@ class CatalogTest(Scratch):
         games = {g["slug"]: g for g in json.loads((catalog.PACK / "games.json").read_text())["games"]}
         self.assertEqual({slug for slug, g in games.items() if g.get("hero")},
                          {"gigawatt", "spikes", "grid", "loadpath", "equilibrium", "circuits"})  # lenscraft has none
+        self.assertNotIn("cover", games["lenscraft"])  # it is the generated plate until it has a picture
+        self.assertNotIn("thumb", games["lenscraft"])
         self.assertEqual(games["circuits"]["hero"], "assets/hero/circuits.webp")
         for g in games.values():
             if g.get("hero"):
@@ -775,6 +777,15 @@ class ModelTest(Scratch):
         self.assertEqual(model.friendly_target("windows-arm64"), "Windows ARM")
         self.assertEqual(model.friendly_target("macos-x86_64"), "macOS")
 
+    def test_a_game_with_no_release_at_all_says_coming_soon_and_has_no_install_button(self):
+        (game,) = catalog.parse_manifest(json.dumps({"schema": 2, "games": [
+            {"slug": "a", "title": "A", "accent": "#ff7a1a", "path": "missing"}]}), str(self.dir))
+        (game,) = catalog.listed([game])
+        v = view_for(Item(game), TARGET)
+        self.assertEqual((v.state, v.status, v.primary, v.action, v.buttons), ("unavailable", "Coming soon", "", "", ()))
+        from blackmetal.ui import layout
+        self.assertEqual(layout.buttons_for(v, False), ())
+
     def test_installed_current_and_out_of_date(self):
         v = self.view(self.item(installed="1.0.0"))
         self.assertEqual((v.state, v.status, v.primary, v.buttons), ("installed", "Installed \u00b7 v1.0.0", "Play", ("folder",)))
@@ -1312,14 +1323,13 @@ class StageTest(unittest.TestCase):
     def test_the_first_hero_is_the_games_own_art_by_the_kind_of_art_it_has(self):
         modes = {slug: self.s.art_of[slug][0] for slug in self.slugs}
         self.assertEqual(modes, {"gigawatt": "bleed", "grid": "bleed", "circuits": "bleed", "spikes": "bleed",
-                                 "loadpath": "bleed", "equilibrium": "bleed", "lenscraft": "print"})
+                                 "loadpath": "bleed", "equilibrium": "bleed", "lenscraft": "plate"})
         self.rig.select("grid")
         sc = self.s.request_scene(self.s.selected())
         self.assertEqual(sc.mode, "bleed")
         self.rig.select("lenscraft")
         sc = self.s.request_scene(self.s.selected())
-        self.assertEqual(sc.mode, "print")
-        self.assertIsNotNone(sc.print)
+        self.assertEqual(sc.mode, "plate")  # no picture: the generated plate
         # a game with nothing to show is the generated plate, and the plate is the same each time
         from blackmetal.ui import scene
         from blackmetal.ui.theme import metrics
@@ -1349,8 +1359,8 @@ class StageTest(unittest.TestCase):
 
     def test_the_scrim_follows_how_bright_the_picture_is(self):
         from blackmetal.ui import scene
-        self.assertAlmostEqual(scene.scrim_strength(0.0), 0.45)
-        self.assertAlmostEqual(scene.scrim_strength(0.06), 0.45)
+        self.assertAlmostEqual(scene.scrim_strength(0.0), 0.60)
+        self.assertAlmostEqual(scene.scrim_strength(0.06), 0.60)
         self.assertGreater(scene.scrim_strength(0.5), 0.85)
         self.assertAlmostEqual(scene.scrim_strength(1.0), 0.92)
 
@@ -1372,7 +1382,7 @@ class StageTest(unittest.TestCase):
             self.rig.select(slug)
             i = s.index()
             frame = s.grab().toImage()
-            thumb = s.art.thumb(s.art_of[slug][1], *s.m.tile, s.dpr, s.selected().thumb()).toImage()
+            thumb = self.thumb_of(s.selected())
             win = self.tile_window(i)
             r = s.tile_rect(i)
             from PySide6.QtCore import QRect
@@ -1392,11 +1402,13 @@ class StageTest(unittest.TestCase):
                 continue  # scrolled out of sight
             from PySide6.QtCore import QRect
             win = self.tile_window(i)
-            thumb = s.art.thumb(s.art_of[item.slug][1], *s.m.tile, s.dpr, item.thumb()).toImage()
+            thumb = self.thumb_of(item)
             same = thumb.copy(QRect(win.x() - round(r.x()), win.y() - round(r.y()), win.width(), win.height()))
             shown, raw = self.mean_lum(frame.copy(win)), self.mean_lum(same)
             # black at DIM over the picture: linear light falls by about the same share
-            expected = raw * (1 - model.DIM) ** 2.2
+            from blackmetal.ui import scene
+            dim = model.tile_dark(model.DIM, scene.mean_luminance(thumb))  # a light picture is pushed back harder
+            expected = raw * (1 - dim) ** 2.2
             self.assertAlmostEqual(shown, expected, delta=0.01 + 0.1 * raw, msg=(item.slug, shown, raw))
 
     def test_a_tile_crops_around_its_thumb_point_or_shows_the_whole_picture(self):
@@ -1419,15 +1431,22 @@ class StageTest(unittest.TestCase):
 
     def test_the_item_gives_its_thumb_point_the_catalogue_thumb_then_the_hero_focus_then_the_middle(self):
         by = {i.slug: i for i in self.s.items}
-        self.assertEqual(by["lenscraft"].thumb(), "whole")
+        self.assertEqual(by["lenscraft"].thumb(), (0.5, 0.5))
         for slug in ("equilibrium", "grid", "spikes"):  # a hero is the tile's picture too, kept at its focus
             self.assertEqual(by[slug].thumb(), by[slug].focus(), slug)
+
+    def thumb_of(self, item):
+        """The tile's picture as the stage draws it: the cover or hero crop, or the generated plate."""
+        s = self.s
+        path = s.art_of[item.slug][1]
+        pix = s.art.thumb(path, *s.m.tile, s.dpr, item.thumb()) if path else None
+        return (pix or s.art.plate_thumb(item.slug, item.title(), item.accent(), *s.m.tile, s.dpr)).toImage()
 
     def test_no_thumbnail_is_a_black_box(self):
         from blackmetal.ui import scene
         s = self.s
         for item in s.items:
-            raw = s.art.thumb(s.art_of[item.slug][1], *s.m.tile, s.dpr, item.thumb()).toImage()
+            raw = self.thumb_of(item)
             self.assertGreaterEqual(self.mean_lum(raw), scene.THUMB_FLOOR - 0.005, item.slug)
 
     def test_lifting_a_dark_picture_stops_at_the_floor_and_leaves_a_bright_one_alone(self):
@@ -1938,6 +1957,50 @@ class NameTest(unittest.TestCase):
         text = Path(catalog.PACK / "games.json").read_text()
         self.assertNotIn("variant", text)
         self.assertNotIn("worktree", text.lower())
+
+
+class GradeTest(Scratch):
+    """Round 3 of the look: bright pictures graded darker, no overhang at 4K, the bright rail tile pushed back."""
+
+    def picture(self, grey, w=3840, h=2160):
+        from PySide6.QtGui import QColor, QImage
+        img = QImage(w, h, QImage.Format.Format_RGB32)
+        img.fill(QColor(grey, grey, grey))
+        return img
+
+    def test_a_bright_picture_is_graded_darker_before_the_scrim(self):
+        from blackmetal.ui import scene
+        from blackmetal.ui.theme import metrics
+        self.assertEqual(scene.hero_black(0.2), 0.12)
+        self.assertEqual(scene.hero_black(0.61), 0.40)
+        m = metrics(1280, 800)
+        art = scene.Art(sync=True)
+        path = self.dir / "paper.png"
+        self.picture(235, 1920, 1080).save(str(path))
+        sc = art.scene("p", "P", "#2f6f8f", "bleed", str(path), (0.5, 0.5), m)
+        dark = scene.Art(sync=True)
+        path2 = self.dir / "slate.png"
+        self.picture(90, 1920, 1080).save(str(path2))
+        sd = dark.scene("d", "D", "#2f6f8f", "bleed", str(path2), (0.5, 0.5), m)
+        px = scene.pad_of(m)
+        grey = lambda sc_: sc_.a.toImage().pixelColor(px[0] + 640, px[1] + 400).red()
+        self.assertLess(grey(sc), 235 * 0.62)  # 235 with 40 % black over it is 141; 12 % would leave 207
+        self.assertGreater(grey(sd), 90 * 0.8)  # a dark picture keeps its 12 %
+
+    def test_a_4k_window_draws_the_master_one_to_one(self):
+        from blackmetal.ui import scene
+        from blackmetal.ui.theme import metrics
+        big = metrics(3840, 2160)
+        self.assertEqual(scene.pad_of(big, 1.0), (0, 0))
+        small = metrics(1280, 800)
+        self.assertEqual(scene.pad_of(small, 1.0), (round(1280 * 0.02), round(800 * 0.02)))
+        a = scene.hero_layer(self.picture(100), (0.5, 0.5), "#2f6f8f", big)
+        self.assertEqual((a.width(), a.height()), (3840, 2160))
+
+    def test_a_bright_unselected_rail_tile_is_darkened_harder(self):
+        self.assertEqual(model.tile_dark(model.DIM, 0.8), 0.70)
+        self.assertEqual(model.tile_dark(model.DIM, 0.3), model.DIM)
+        self.assertEqual(model.tile_dark(model.DIM_UNAVAILABLE, 0.8), 0.70)
 
 
 if __name__ == "__main__":

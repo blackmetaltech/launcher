@@ -31,7 +31,7 @@ art.load_fonts()
 app.setStyleSheet(QSS)
 
 
-FOUR_K = ('spikes', 'circuits')
+FOUR_K = ('gigawatt', 'grid', 'loadpath', 'equilibrium')
 
 
 def contact_sheet(shots, path, width=426):
@@ -181,6 +181,16 @@ def main():
             rig.select(slug)
             save(rig, name)
             rig.close()
+
+    # -- the two games with no release, as the shipped games.json has them -----------------------------------
+    for slug in ("loadpath", "lenscraft"):
+        for size in ((1280, 800), (1920, 1080)):
+            name = f"26-{slug}-coming-soon-{size[0]}.png"
+            if wanted(name):
+                rig = fresh(size=size, real=True)
+                rig.select(slug)
+                save(rig, name)
+                rig.close()
 
     # -- the lightest picture and the longest text ---------------------------------------------------------
     if wanted("21-brightest.png"):

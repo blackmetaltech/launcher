@@ -9,6 +9,12 @@ from ..library import status
 
 DIM = 0.28  # how much black lies over a rail tile that is not selected
 DIM_UNAVAILABLE = 0.45  # a game with no build for this machine sits further back
+DIM_BRIGHT = 0.70  # a light picture (paper) in a tile that is not selected: the rail must not outshine the liner
+
+
+def tile_dark(dim, light):
+    """The black over an unselected tile: its own `dim`, or DIM_BRIGHT when the picture is light (mean luminance > 0.5)."""
+    return DIM_BRIGHT if light > 0.5 else dim
 SYSTEMS = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}
 
 
@@ -129,6 +135,9 @@ def view_for(item, target=None, running=False, busy=None, error=None, log_exists
     if where == "install":
         text = f"Not installed · v{version}" if version else "Not installed"
         return View("not_installed", text, "ring", "Install", "fill", True, "install", (), more, "down", DIM)
+    if where == "unavailable" and item.game and not item.game.builds:
+        # nothing released yet: not an error, and nothing to press
+        return View("unavailable", "Coming soon", "ring", "", "fill", False, "", (), (), "dash", DIM_UNAVAILABLE)
     if where == "unavailable":
         return View("unavailable", f"No build for {friendly_target(target)} yet", "ring", "Install", "fill",
                     False, "", (), (), "dash", DIM_UNAVAILABLE)

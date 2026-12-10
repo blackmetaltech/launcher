@@ -16,7 +16,7 @@ TARGET = _platform.target()
 OTHER = "macos-arm64" if TARGET != "macos-arm64" else "linux-x86_64"
 LONG = "Chemical engineering: stoichiometry, equilibrium, kinetics, reactors, separation, heat integration and process control"
 SENTENCE = "The download did not match its checksum. Nothing was installed."
-STATES = ("not_installed", "unavailable", "installing", "checking", "unpacking", "installed", "local", "update",
+STATES = ("not_installed", "unavailable", "coming_soon", "installing", "checking", "unpacking", "installed", "local", "update",
           "running", "error", "start_error", "missing")
 
 
@@ -56,19 +56,32 @@ def fixture(workdir, strip_art=(), teaches=None):
     return path
 
 
+def real_catalogue(workdir):
+    """The shipped games.json copied beside nothing but its own pictures: what a packaged launcher sees."""
+    pack = Path(workdir) / "pack"
+    pack.mkdir(parents=True, exist_ok=True)
+    (pack / "games.json").write_text((catalog.PACK / "games.json").read_text())
+    if not (pack / "assets").exists():
+        (pack / "assets").symlink_to(catalog.PACK / "assets")
+    return pack / "games.json"
+
+
 class Rig:
     """One controller, one window, a synchronous picture service: a state to put things in, a size, a shot."""
 
-    def __init__(self, work, size=(1280, 800), motion="off", startup=False, **fx):
+    def __init__(self, work, size=(1280, 800), motion="off", startup=False, real=False, **fx):
+        """`real`: the shipped games.json as a packaged launcher reads it (no source checkouts beside it,
+        each game with the builds it really has), not the fixture's seven released builds."""
         work = Path(work)
         work.mkdir(parents=True, exist_ok=True)
         self.work = work
         self.app = QApplication.instance()
         self.art = Art(sync=True)
-        self.c = Controller(work / "home", str(fixture(work, **fx)))
+        self.c = Controller(work / "home", str(real_catalogue(work) if real else fixture(work, **fx)))
         self.c.registry.apps = work / "apps"
         self.c.prepare()
-        self.c.catalogue = [g for g in self.c.catalogue if g.builds]  # the fixture's seven, not source checkouts
+        if not real:
+            self.c.catalogue = [g for g in self.c.catalogue if g.builds]  # the fixture's seven, not source checkouts
         self.base = list(self.c.catalogue)
         self.w = Window(self.c, motion, self.art, False, startup)
         self.w.resize(*size)
@@ -100,7 +113,9 @@ class Rig:
     def put(self, slug, state):
         """Put one game in one of STATES (after `reset`)."""
         c = self.c
-        if state == "unavailable":
+        if state == "coming_soon":
+            c.catalogue = [replace(g, builds={}, path="", exec=()) if g.slug == slug else g for g in c.catalogue]
+        elif state == "unavailable":
             c.catalogue = [replace(g, builds={OTHER: next(iter(g.builds.values()))}) if g.slug == slug else g
                            for g in c.catalogue]
         elif state in ("installing", "checking", "unpacking"):

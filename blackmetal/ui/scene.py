@@ -83,20 +83,32 @@ def top_strength(l95):
 
 
 def scrim_strength(l95):
-    """How dark the left scrim starts: dark art gets about 0.45, paper-white art 0.92."""
-    return clamp(1 - 0.06 / max(l95, 1e-3), 0.45, 0.92)
+    """How dark the left scrim starts: dark art gets 0.60, paper-white art 0.92."""
+    return clamp(1 - 0.06 / max(l95, 1e-3), 0.60, 0.92)
 
 
 # -- layer A ---------------------------------------------------------------------------
-def pad_of(m):
-    """How much layer A overhangs the window on each side so it can move (4 % in all)."""
+OS_BIG = 2_600_000  # physical pixels above which parallax is off, so there is nothing to overhang for
+
+
+def pad_of(m, dpr=1.0):
+    """How much layer A overhangs the window on each side so it can move (4 % in all). None where
+    parallax is off for size (a 4K window): then the picture is drawn at its own size, one to one."""
+    if m.w * m.h * dpr * dpr > OS_BIG:
+        return (0, 0)
     return (round(m.w * 0.02), round(m.h * 0.02))
 
 
-def hero_layer(src, focus, accent, m, dpr=1.0):
-    """The picture at 104 % of the window, `focus` landing at 66 % across and 40 % down the
-    window, then graded: black at 12 %, the accent soft-lit at 14 %."""
-    px, py = pad_of(m)
+def hero_black(l95):
+    """How much black is graded into a hero before the scrim: 12 %, and 40 % under a bright picture
+    (paper), so it reads as ink on dusk and not as grey fog."""
+    return 0.40 if l95 > 0.6 else 0.12
+
+
+def hero_layer(src, focus, accent, m, dpr=1.0, black=0.12):
+    """The picture at 104 % of the window (at 100 % where parallax is off), `focus` landing at 66 %
+    across and 40 % down the window, then graded: black at 12 % (`black`), the accent soft-lit at 14 %."""
+    px, py = pad_of(m, dpr)
     ow, oh = m.w + 2 * px, m.h + 2 * py
     k = max(ow / src.width(), oh / src.height())
     sw, sh = max(ow, round(src.width() * k)), max(oh, round(src.height() * k))
@@ -108,7 +120,7 @@ def hero_layer(src, focus, accent, m, dpr=1.0):
     out = canvas(ow, oh, dpr, "#000000")
     p = painter(out)
     p.drawImage(QPointF(ox, oy), _with_dpr(scaled, dpr))
-    p.fillRect(0, 0, ow, oh, rgba("#000000", 0.12))
+    p.fillRect(0, 0, ow, oh, rgba("#000000", black))
     p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SoftLight)
     p.fillRect(0, 0, ow, oh, rgba(accent, 0.14))
     p.end()
@@ -199,7 +211,7 @@ def thumb_plate(slug, title, accent, w, h, dpr=1.0):
     p.setPen(rgba(accent, 0.55))
     p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter, (title[:1] or "?").upper())
     p.end()
-    return out
+    return lift_dark(out)  # like a picture's tile: never a black box in the rail
 
 
 # -- layer B ---------------------------------------------------------------------------
@@ -215,7 +227,7 @@ def scrim_layer(m, accent, a0, dpr=1.0, top_a=0.78):
         left.setColorAt(1, rgba("#000000", 0.70))
     else:
         left.setColorAt(0, rgba("#000000", a0))
-        left.setColorAt(0.34, rgba("#000000", 0.85 * a0))
+        left.setColorAt(0.40, rgba("#000000", 0.85 * a0))
         left.setColorAt(0.62, rgba("#000000", 0.0))
     p.fillRect(0, 0, w, h, left)
     bottom = QLinearGradient(0, 0, 0, h)
@@ -224,12 +236,13 @@ def scrim_layer(m, accent, a0, dpr=1.0, top_a=0.78):
     bottom.setColorAt(1.0, rgba("#000000", 0.97))
     p.fillRect(0, 0, w, h, bottom)
     top = QLinearGradient(0, 0, 0, 120 * s)
-    # Over paper-white art the top scrim holds its strength for part of the way down, so the
-    # top bar's text (it sits below the edge) is still on black; over dark art it fades at once.
-    hold = 0.55 * clamp((top_a - 0.78) / 0.18, 0.0, 1.0)
-    top.setColorAt(0, rgba("#000000", top_a))
-    top.setColorAt(hold, rgba("#000000", top_a))
-    top.setColorAt(1, rgba("#000000", 0.0))
+    # Over paper-white art the top scrim holds its strength for part of the way and then eases out (no
+    # edge), so the top bar's text, which sits below the edge, is still on black.
+    hold = 0.35 * clamp((top_a - 0.78) / 0.10, 0.0, 1.0)
+    for i in range(9):  # smoothstep from `hold` down to clear: no visible edge
+        t = i / 8
+        k = clamp((t - hold) / (1 - hold), 0.0, 1.0) if hold < 1 else 0.0
+        top.setColorAt(t, rgba("#000000", top_a * (1 - k * k * (3 - 2 * k))))
     p.fillRect(0, 0, w, round(120 * s), top)
     vig = QRadialGradient(QPointF(w * 0.62, h * 0.40), 0.75 * max(w, h))
     vig.setColorAt(0.55, rgba("#000000", 0.0))
@@ -400,8 +413,11 @@ class Art(QObject):
             return None
         if mode == "bleed":
             a = hero_layer(src, focus, accent, m, dpr)
-            px, py = pad_of(m)
+            px, py = pad_of(m, dpr)
             l95 = p95_luminance(a, liner_region(m).translated(px, py))
+            if hero_black(l95) != 0.12:  # a bright picture: grade it darker, then judge it again
+                a = hero_layer(src, focus, accent, m, dpr, hero_black(l95))
+                l95 = p95_luminance(a, liner_region(m).translated(px, py))
             bright = max([p95_luminance(a, r.translated(px, py)) for r in top] or [0.0])
             return {"mode": "bleed", "a": a, "b": scrim_layer(m, accent, scrim_strength(l95), dpr, top_strength(bright)), "l95": l95,
                     "pad": (px, py)}

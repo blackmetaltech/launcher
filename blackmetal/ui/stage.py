@@ -17,7 +17,7 @@ from .anim import Animator
 from .art import LOGO_SVG
 from .drawer import Drawer
 from .layout import Content, compute_layout, rail_scroll
-from .scene import Art, PARALLAX, PRINT_PARALLAX
+from .scene import Art, OS_BIG, PARALLAX, PRINT_PARALLAX
 from .theme import ASH, BONE, FAULT, accent_ink, metrics, mix, rgba, role_font
 from .widgets import StageButton
 
@@ -28,7 +28,6 @@ RUN_PERIOD = 2.4
 BUTTONS = ("primary", "update", "log", "folder", "more", "add", "check", "try")
 ACTION_ROW = ("primary", "update", "log", "folder", "more")
 TOP_ROW = ("add", "check")
-OS_BIG = 2_600_000  # physical pixels above which parallax is off
 
 
 def ease(curve, t):
@@ -86,6 +85,7 @@ class Stage(QWidget):
         self.rail_alpha, self.rail_dy = 1.0, 0.0
         self.last_change = 0.0
         self.parallax = [0.0, 0.0]
+        self.tile_lights = {}  # (picture, size) -> its mean luminance, for the rail's dimming
         self.parallax_target = [0.0, 0.0]
         self.pulse = 1.0
         self.fault_t = 1.0
@@ -759,6 +759,13 @@ class Stage(QWidget):
         if hl:
             p.fillRect(hl.translated(0, self.rail_dy), rgba(BONE, 0.18 * ra))
 
+    def tile_light(self, path, pix, point, tw, th):
+        """The mean luminance of a tile's picture, worked out once per picture and size."""
+        key = (path, tw, th, self.dpr, point if point == "whole" else tuple(point))
+        if key not in self.tile_lights:
+            self.tile_lights[key] = scenes.mean_luminance(pix.toImage())
+        return self.tile_lights[key]
+
     def paint_tile(self, p, i, item, ra):
         m = self.m
         r = self.tile_rect(i)
@@ -776,7 +783,7 @@ class Stage(QWidget):
             pix = self.art.plate_thumb(slug, item.title(), item.accent(), tw, th, self.dpr)
         p.drawPixmap(r.topLeft(), pix)
         hover = self.hover_dark.get(slug, 0.0)
-        dark = view.dim * (1 - lift)
+        dark = model.tile_dark(view.dim, self.tile_light(path, pix, item.thumb(), tw, th)) * (1 - lift)
         dark = dark + (0.10 - dark) * hover if hover and not sel else dark
         p.fillRect(r, rgba("#000000", dark))
         running = view.state == "running"

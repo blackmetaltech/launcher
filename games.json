@@ -294,11 +294,7 @@
       "exec": [
         "make",
         "run"
-      ],
-      "cover": [
-        "../lenscraft/godot/splash.png"
-      ],
-      "thumb": "whole"
+      ]
     }
   ]
 }
