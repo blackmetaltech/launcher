@@ -134,6 +134,9 @@ def font(preferred, px, weight=400, track=0.0, tabular=False):
     f = QFont(family(preferred))
     f.setPixelSize(max(1, round(px)))
     f.setWeight(QFont.Weight(weight))
+    # Grey antialiasing only: where the system asks for LCD fringes (a Linux with fontconfig's rgba set)
+    # the type over a picture gets coloured edges, and the stage's palette check sees them as off-palette.
+    f.setStyleStrategy(QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.NoSubpixelAntialias)
     if track:
         f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, px * track)
     if tabular:
