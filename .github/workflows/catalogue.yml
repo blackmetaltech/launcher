@@ -1,0 +1,35 @@
+name: Catalogue
+
+# games.json is what every launcher reads (raw.githubusercontent.com/blackmetaltech/launcher/main/games.json)
+# to learn which versions exist. This keeps it in step with the games' releases, so UPDATE appears
+# without anyone editing a file: daily, on demand, and when a game's release workflow sends
+# `repository_dispatch` of type `game-released`.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+  repository_dispatch:
+    types: [game-released]
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 tools/update_catalogue.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Commit when it changed
+        run: |
+          git diff --quiet games.json && exit 0
+          git config user.name "blackmetal-catalogue"
+          git config user.email "catalogue@users.noreply.github.com"
+          git commit -am "Catalogue: the games' latest releases"
+          git push

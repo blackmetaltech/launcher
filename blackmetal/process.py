@@ -63,13 +63,15 @@ def resolve(cmd, cwd):
     return list(cmd)
 
 
-def launch(cmd, cwd, log_path):
+def launch(cmd, cwd, log_path, env=None):
     """Run `cmd` in `cwd` with its output going to `log_path`, started afresh each time."""
     cmd = resolve(cmd, cwd)
     log_path = Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with open(log_path, "wb") as log:
         options = dict(cwd=str(cwd), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        if env is not None:
+            options["env"] = env
         if os.name == "nt":
             options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         else:

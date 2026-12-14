@@ -1,3 +1,5 @@
+import os
+os.environ.setdefault("BLACKMETAL_NO_DETECT", "1")
 import hashlib
 import io
 import json
@@ -654,17 +656,56 @@ class ControllerTest(Scratch):
         self.assertEqual(reason(HTTPError("http://x/y", 404, "Not Found", {}, None), "http://x/y"), "HTTP 404, http://x/y")
         self.assertEqual(reason(URLError("offline"), "http://x/y"), "offline, http://x/y")
 
-    def test_the_published_catalogue_is_not_asked_for_at_start_until_its_address_is_live(self):
+    def test_the_published_catalogue_is_asked_for_at_start(self):
         from blackmetal import CATALOGUE_LIVE
-        self.assertFalse(CATALOGUE_LIVE)
-        self.assertFalse(Controller(self.dir / "h1").auto_check)
-        self.assertTrue(Controller(self.dir / "h2", str(self.dir / "games.json")).auto_check)
+        self.assertTrue(CATALOGUE_LIVE)
+        self.assertTrue(Controller(self.dir / "h1").auto_check)
         calls = []
         controller = Controller(self.dir / "h3")
         controller.refresh = lambda: calls.append(1)
         controller.sync_registry = lambda *a, **k: None
         controller.load()
-        self.assertEqual(calls, [])
+        self.assertEqual(calls, [1])
+
+    def test_the_second_published_address_answers_when_the_first_does_not(self):
+        import blackmetal.app as app
+        controller = self.controller()
+        good = str(self.dir / "games.json")
+        old = app.MANIFEST_URLS
+        try:
+            app.MANIFEST_URLS = (str(self.dir / "gone.json"), good)
+            controller.manifest_url = app.MANIFEST_URLS[0]
+            self.assertEqual(controller.manifest_urls, app.MANIFEST_URLS)
+            controller.refresh()
+            self.assertTrue(self.pump(lambda: not controller.checking))
+            self.assertIsNone(controller.notice)
+            app.MANIFEST_URLS = (str(self.dir / "gone.json"), str(self.dir / "gone2.json"))
+            controller.manifest_url = app.MANIFEST_URLS[0]
+            controller.refresh()
+            self.assertTrue(self.pump(lambda: controller.notice is not None))
+            self.assertIn("gone.json", controller.notice)
+        finally:
+            app.MANIFEST_URLS = old
+
+    def test_a_newer_version_read_online_is_still_known_after_a_start_with_no_network(self):
+        import json as _json
+        controller = self.controller()
+        newer = _json.loads((self.dir / "games.json").read_text())
+        slug = next(g["slug"] for g in newer["games"] if g.get("builds"))
+        for g in newer["games"]:
+            if g["slug"] == slug:
+                for b in g["builds"].values():
+                    b["version"] = "99.0.0"
+        (self.dir / "newer.json").write_text(_json.dumps(newer))
+        controller.manifest_url = str(self.dir / "newer.json")
+        controller.refresh()
+        self.assertTrue(self.pump(lambda: not controller.checking and controller.notice is None))
+        again = Controller(self.dir / "home")
+        again.sync_registry = lambda *a, **k: None
+        again.auto_check = False
+        again.load()
+        versions = {b.version for b in again.item(slug).game.builds.values()}
+        self.assertEqual(versions, {"99.0.0"})
 
     def test_a_game_whose_folder_moved_is_pointed_at_the_new_one(self):
         controller = self.controller()
@@ -1830,12 +1871,12 @@ class StageTest(unittest.TestCase):
         s.more_chosen("uninstall")
         self.assertEqual(calls, [("uninstall", "grid")])
         s.open_more()
-        self.assertEqual([a.text() for a in s.menu.actions()], ["Uninstall"])
+        self.assertEqual([a.text() for a in s.menu.actions()], ["Uninstall", "Launch options...  (F2)", "Assistant...  (F3)"])
         s.menu.close()
         rig.reset()
         rig.put("grid", "missing")
         s.open_more()
-        self.assertEqual([a.text() for a in s.menu.actions()], ["Forget this game (files stay)"])
+        self.assertEqual([a.text() for a in s.menu.actions()], ["Forget this game (files stay)", "Launch options...  (F2)", "Assistant...  (F3)"])
         s.menu.close()
 
     def test_locate_folder_points_a_game_at_its_new_folder(self):

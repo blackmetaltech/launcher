@@ -1024,6 +1024,10 @@ class Stage(QWidget):
             self.setFocus(Qt.FocusReason.ShortcutFocusReason)
         elif key == Qt.Key.Key_F5:
             self.act("check")
+        elif key == Qt.Key.Key_F2:
+            self.open_launch_options()
+        elif key == Qt.Key.Key_F3:
+            self.open_assistant()
         elif key == Qt.Key.Key_Menu:
             self.open_more()
         elif key in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
@@ -1171,9 +1175,10 @@ class Stage(QWidget):
         item = self.selected()
         if item is None:
             return
-        entries = lay.more_items(self.views[item.slug], self.m.narrow)
-        if not entries:
-            return
+        entries = tuple(lay.more_items(self.views[item.slug], self.m.narrow))
+        if item.game is not None or item.playable():
+            entries += (("launch", "Launch options...  (F2)"),)
+        entries += (("assistant", "Assistant...  (F3)"),)
         menu = QMenu(self)
         for action, label in entries:
             menu.addAction(label, lambda a=action: self.more_chosen(a))
@@ -1198,6 +1203,21 @@ class Stage(QWidget):
             self.open_log(slug)
         elif action == "folder":
             self.open_folder(slug)
+        elif action == "launch":
+            self.open_launch_options()
+        elif action == "assistant":
+            self.open_assistant()
+
+    def open_launch_options(self):
+        item = self.selected()
+        if item is not None:
+            from .dialogs import LaunchDialog
+            LaunchDialog(self.c, item.slug, self).exec()
+
+    def open_assistant(self):
+        from .dialogs import AssistantDialog
+        self.assistant_dialog = AssistantDialog(self.c, self)
+        self.assistant_dialog.show()
 
     # ---------------------------------------------------------------- the drawer
     def place_drawer(self):

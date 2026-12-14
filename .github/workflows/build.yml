@@ -37,7 +37,7 @@ jobs:
       - name: Qt's dependencies for the window tests, drawn offscreen
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3
       - run: pip install -r requirements.txt
-      - run: python3 -m unittest test_launcher
+      - run: python3 -m unittest test_launcher test_hardware test_assistant test_dialogs
 
   build:
     needs: test

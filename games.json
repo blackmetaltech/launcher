@@ -54,7 +54,8 @@
       "focus": [
         0.5,
         0.5
-      ]
+      ],
+      "engine": "godot"
     },
     {
       "slug": "spikes",
@@ -100,7 +101,8 @@
       "focus": [
         0.72,
         0.5
-      ]
+      ],
+      "engine": "godot"
     },
     {
       "slug": "grid",
@@ -155,7 +157,8 @@
             "GRID.exe"
           ]
         }
-      }
+      },
+      "engine": "godot"
     },
     {
       "slug": "loadpath",
@@ -227,7 +230,8 @@
       "focus": [
         0.6,
         0.5
-      ]
+      ],
+      "engine": "godot"
     },
     {
       "slug": "circuits",
@@ -282,7 +286,8 @@
             "CIRCUITS.exe"
           ]
         }
-      }
+      },
+      "engine": "godot"
     },
     {
       "slug": "lenscraft",

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0 - unreleased
+
+- **Updates work.** The catalogue was read from an address that never existed and the start-up
+  check was off, so no UPDATE ever showed. It is now read from the repository's own `games.json`
+  (then from blackmetal.tech), at every start; the last one read is kept for a start with no
+  network. `tools/update_catalogue.py` and a workflow keep `games.json` in step with the games'
+  releases.
+- **Launch options.** The launcher finds the graphics cards, memory and screens, and starts each
+  game with what suits them: card (`--gpu-index`, and the driver's own switch on two-card
+  laptops), resolution, window mode, renderer, quality, vsync. Per game, in F2 or the ... menu;
+  "Auto" follows the machine. See `blackmetal/launchopts.py` for the contract games read.
+- **Saves outlive the game.** Each game is given `BLACKMETAL_SAVE_DIR`, a folder that survives
+  updates and reinstalls.
+- **Assistant** (F3 or the ... menu): with your own API key (Anthropic, OpenAI or any compatible
+  server), ask in words for new colours, for a game to be added from its releases page, or for a
+  plugin. Every change is shown and approved by you first, is undoable, and a start that crashes
+  turns changes off (`--safe-mode` too). Single-file games (AppImage, .exe) install now.
+
 ## 0.1.0 - 2026-12-10
 
 - New look: one painted window for the whole launcher. The picture of the selected game fills

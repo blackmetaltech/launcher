@@ -110,9 +110,20 @@ def extract(archive, dest):
         _untar(archive, dest)
     elif zipfile.is_zipfile(archive):
         _unzip(archive, dest)
+    elif _is_program(archive):  # a single AppImage, .exe or .jar is the game
+        shutil.copy2(archive, dest / Path(archive).name)
+        if os.name != "nt":
+            (dest / Path(archive).name).chmod(0o755)
     else:
         raise DownloadError(f"{Path(archive).name}: not a zip or tar archive")
     return dest
+
+
+def _is_program(path):
+    """ELF, Windows PE or a script with a shebang: something that can be started as it is."""
+    with open(path, "rb") as f:
+        head = f.read(4)
+    return head[:4] == b"\x7fELF" or head[:2] in (b"MZ", b"#!") or head[:4] in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 
 
 def _rm(path):

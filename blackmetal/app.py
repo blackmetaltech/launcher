@@ -11,12 +11,13 @@ from urllib.parse import urlparse
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from . import CATALOGUE_LIVE, MANIFEST_URL, NAME, VERSION
+from . import hardware, launchopts, mods as _mods
+from . import CATALOGUE_LIVE, MANIFEST_URL, MANIFEST_URLS, NAME, VERSION
 from . import catalog, platform as _platform, process
 from .catalog import PACK, listed, merge
 from .download import install as put_in_place
 from .download import fetch
-from .library import Item, Library
+from .library import Item, Library, guess_command
 from .registry import AppEntry, Registry, LAUNCHER
 from .settings import Settings
 
@@ -72,9 +73,16 @@ class Controller(QObject):
         self.notice = None  # why the published catalogue was not reached, or None
         self.checking = False
         self.settings = Settings(self.home)
+        self.mods = _mods.Mods(self.home)
+        self._base = []
         self.timer = QTimer(self, interval=250, timeout=self._poll)  # runs only while a game does
         self.progress.connect(self.set_progress)
         self.checked.connect(self._checked)
+
+    @property
+    def manifest_urls(self):
+        """A catalogue named by hand is the only one asked; otherwise every published address in turn."""
+        return tuple(MANIFEST_URLS) if self.manifest_url in MANIFEST_URLS else (self.manifest_url,)
 
     # -- what is listed --------------------------------------------------------
     def load(self):
@@ -86,11 +94,35 @@ class Controller(QObject):
         except (OSError, catalog.ManifestError) as e:
             self.log(f"The shipped catalogue could not be read: {e}")
             self.failed.emit("", f"The shipped catalogue could not be read: {e}")
-        self.catalogue = listed(self.bundled)
+        games = self.bundled
+        try:  # what the last start read online: a start with no network still knows the newer versions
+            kept = self.home / "catalogue.json"
+            if kept.is_file():
+                games = merge(games, catalog.load_manifest(kept))
+        except (OSError, catalog.ManifestError) as e:
+            self.log(f"The kept catalogue could not be read: {e}")
+        self.catalogue = listed(self.with_mods(games))
         self.changed.emit()
+        if not os.environ.get("BLACKMETAL_NO_DETECT"):  # ask the OS about the hardware now, not at Play
+            screens = self.screens()  # Qt is asked here, on the window's own thread
+            threading.Thread(target=lambda: self.machine(screens=screens), daemon=True).start()
         if self.auto_check:
             self.refresh()
         self.sync_registry()
+
+    def with_mods(self, games):
+        """The games the player added (through the assistant) on top of the catalogue, unless mods are off."""
+        self._base = games
+        if self.mods.safe:
+            return games
+        self._base = games
+        return merge(games, self.mods.games())
+
+    def reload_games(self):
+        """After a game was added or removed by a mod: the list is redrawn at once."""
+        self.catalogue = listed(self.with_mods(self._base))
+        self.sync_registry()
+        self.changed.emit()
 
     def refresh(self):
         """Fetch the published catalogue. A game listed there replaces the shipped listing."""
@@ -100,17 +132,21 @@ class Controller(QObject):
         self.changed.emit()
 
         def work():
-            try:
-                if urlparse(self.manifest_url).scheme in ("http", "https"):
-                    published = catalog.fetch_manifest(self.manifest_url)
-                else:
-                    published = catalog.load_manifest(self.manifest_url)
-            except Exception as e:  # any network or format problem is one notice to the user
-                self.checked.emit(False, reason(e, self.manifest_url))
+            errors = []
+            for url in self.manifest_urls:
+                try:
+                    if urlparse(url).scheme in ("http", "https"):
+                        published = catalog.fetch_manifest(url)
+                    else:
+                        published = catalog.load_manifest(url)
+                except Exception as e:  # any network or format problem: try the next address
+                    errors.append(reason(e, url))
+                    continue
+                self.catalogue = listed(self.with_mods(merge(self.bundled, published)))
+                self.save_catalogue(published)
+                self.checked.emit(True, "")
                 return
-            self.catalogue = listed(merge(self.bundled, published))
-            self.save_catalogue(published)
-            self.checked.emit(True, "")
+            self.checked.emit(False, errors[0] if errors else "no catalogue address")
         threading.Thread(target=work, daemon=True).start()
 
     def _checked(self, ok, why):
@@ -207,10 +243,16 @@ class Controller(QObject):
             self.progress.emit(slug, done / total if total else 0, "Downloading")
 
         def work():
-            fetch(build.url, archive, build.sha256, progress=report, timeout=60)
+            fetch(build.url, archive, None if _mods.unpinned(build) else build.sha256, progress=report, timeout=60)
             self.progress.emit(slug, 1.0, "Installing")
             put_in_place(archive, dest)
-            self.library.mark_installed(game, dest, build.version)
+            record = self.library.mark_installed(game, dest, build.version)
+            if not (dest / build.exec[0]).exists():  # a build whose start command is not where the catalogue says
+                guessed = guess_command(dest)
+                if not guessed:
+                    raise FileNotFoundError(f"{build.exec[0]} is not in the download and nothing else looks like the game")
+                record.exec = tuple(guessed)
+                self.library.save()
             self.sync_registry()
 
         self._spawn(slug, work, "Downloading")
@@ -315,13 +357,54 @@ class Controller(QObject):
             return
         command = item.command()
         self.errors.pop(slug, None)
+        env = None
         try:
-            self.processes[slug] = process.launch(command, item.dir(), self.log_of(slug))
+            command, env, _ = launchopts.prepare(
+                command, self.machine(), self.home, slug, self.launch_choice(slug),
+                engine=item.game.engine if item.game else "")
+        except Exception as e:  # the contract is a help: a game still starts without it
+            self.log(f"{slug}: launch options not applied: {e}")
+        try:
+            self.processes[slug] = process.launch(command, item.dir(), self.log_of(slug), env)
             self.settings.set("played", {**self.played(), slug: time.time()})
             self.timer.start()
         except OSError as e:
             self.fail(slug, "start", e)
         self.changed.emit()
+
+    # -- this machine and the choices for each game ---------------------------------
+    def screens(self):
+        """The displays Qt knows, in physical pixels; empty without a GUI."""
+        try:
+            from PySide6.QtGui import QGuiApplication
+            app = QGuiApplication.instance()
+            out = []
+            for s in (app.screens() if app else []):
+                r = s.size()
+                ratio = s.devicePixelRatio()
+                out.append(hardware.Display(int(r.width() * ratio), int(r.height() * ratio),
+                                            float(s.refreshRate() or 60.0), float(ratio), s == app.primaryScreen()))
+            return out
+        except Exception:
+            return []
+
+    def machine(self, refresh=False, screens=None):
+        """What this machine is, asked once per run (the OS commands take a moment)."""
+        if refresh or getattr(self, "_machine", None) is None:
+            self._machine = hardware.detect(screens if screens is not None else self.screens(),
+                                            ) if not os.environ.get("BLACKMETAL_NO_DETECT") else hardware.Machine()
+        return self._machine
+
+    def launch_choice(self, slug):
+        """The player's own choices for a game, over the choices for all games, over 'auto'."""
+        every = self.settings.get("launch", {})
+        return {**every.get("*", {}), **every.get(slug, {})}
+
+    def set_launch_choice(self, slug, **choice):
+        every = dict(self.settings.get("launch", {}))
+        merged = {**every.get(slug, {}), **choice}
+        every[slug] = {k: v for k, v in merged.items() if v not in ("auto", None, "")}
+        self.settings.set("launch", every)
 
     def stop(self, slug):
         proc = self.processes.get(slug)
@@ -358,7 +441,7 @@ class Controller(QObject):
                 games = merge(games, catalog.load_manifest(kept))
             if not urlparse(self.manifest_url).scheme in ("http", "https") and Path(self.manifest_url).is_file():
                 games = merge(games, catalog.load_manifest(self.manifest_url))
-            self.catalogue = listed(games)
+            self.catalogue = listed(self.with_mods(games))
         except (OSError, catalog.ManifestError):
             pass
 
@@ -368,7 +451,7 @@ class Controller(QObject):
             self.home.mkdir(parents=True, exist_ok=True)
             text = json.dumps({"schema": catalog.SCHEMA, "games": [
                 {**{"slug": g.slug, "title": g.title, "accent": g.accent, "teaches": g.teaches,
-                    "note": g.note, "cover": list(g.cover),
+                    "note": g.note, "cover": list(g.cover), **({"engine": g.engine} if g.engine else {}),
                     **({"hero": g.hero, "focus": list(g.focus)} if g.hero else {}),
                     **({"thumb": g.thumb if g.thumb == "whole" else list(g.thumb)} if g.thumb else {})},
                  **({"path": g.path, "exec": list(g.exec)} if g.path else

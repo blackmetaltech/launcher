@@ -23,6 +23,11 @@ def gui(args):
         sys.exit("The launcher's window needs PySide6: pip install PySide6")
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     app = QApplication(sys.argv[:1])
+    from blackmetal import mods as _mods, platform as _platform
+    mods = _mods.Mods(args.home or _platform.home())
+    if mods.begin(safe=args.safe_mode):  # the player's own changes: colours now, plugins once the window is up
+        from blackmetal.ui import theme as _theme
+        mods.apply_theme(_theme)
     app.setApplicationName("BLACKMETAL")
     app.setDesktopFileName("blackmetal-blackmetal-launcher")
     from blackmetal.app import Controller
@@ -32,11 +37,18 @@ def gui(args):
     app.setStyleSheet(QSS)
     from blackmetal.ui import theme
     controller = Controller(args.home, args.manifest)
+    controller.mods = mods
     motion = theme.resolve_motion(args.motion, setting=controller.settings.get("motion"),
                                   os_reduced=theme.os_prefers_reduced_motion())
     window = Window(controller, motion)
     window.show()
     controller.load()
+    mods.run_plugins(controller, controller.log)
+    if mods.notice:
+        controller.log(mods.notice)
+        controller.failed.emit("", mods.notice)
+    from PySide6.QtCore import QTimer
+    QTimer.singleShot(3000, mods.finished)  # three quiet seconds with the window up: this start was good
     sys.exit(app.exec())
 
 
@@ -52,6 +64,7 @@ def main(argv=None):
     parser.add_argument("--title", default="", help="with --add: its name (default: the folder's)")
     parser.add_argument("--exec", default="", help="with --add: what to start in it")
     parser.add_argument("--uninstall", metavar="SLUG", help="remove a downloaded game")
+    parser.add_argument("--safe-mode", action="store_true", help="start with the assistant's changes (colours, plugins, added games) off")
     parser.add_argument("--list", action="store_true", help="print the games and exit")
     parser.add_argument("--bench", action="store_true",
                         help="time the start-up, selection changes and pointer movement offscreen, and exit")
@@ -79,6 +92,7 @@ def cli(args):
     if args.run:
         return 0 if run_game(args.run, args.home) else 2
     controller = Controller(args.home, args.manifest)
+    controller.mods = mods
     controller.prepare()
     controller.failed.connect(lambda slug, text: print(text, file=sys.stderr))
     if args.list:

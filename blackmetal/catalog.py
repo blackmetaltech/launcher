@@ -82,6 +82,7 @@ class Game:
     path: str = ""  # set for a game that lives in a folder already
     exec: tuple = ()  # its start command, relative to `path`
     builds: dict = field(default_factory=dict)  # target -> Build
+    engine: str = ""  # "godot": the launcher adds the engine's GPU, resolution and renderer options
 
     def build(self, target=None):
         """The build for this machine, or None when the game is not released for it."""
@@ -110,7 +111,7 @@ def parse_game(entry, base=""):
         hero=_locate(entry["hero"], base) if entry.get("hero") else "", focus=_focus(entry, where),
         thumb=_thumb(entry, where),
         path=str(Path(base) / entry["path"]) if entry.get("path") and base else entry.get("path", ""),
-        exec=tuple(entry.get("exec") or ()), builds=builds)
+        exec=tuple(entry.get("exec") or ()), builds=builds, engine=str(entry.get("engine") or ""))
 
 
 def _point(value):
