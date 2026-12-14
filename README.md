@@ -76,6 +76,35 @@ screenshot never touches the real one.
 
 It touches no game repository.
 
+## Launch options and the assistant
+
+- **Launch options** (F2, or the ... menu of a tile): the launcher looks at the graphics cards,
+  memory and screens, picks what suits them (the better card, the screen's own resolution, a quality
+  tier, vsync) and starts every game with it. Per game you can fix the card, resolution, window mode,
+  quality and vsync; "Auto" follows the machine. Games get Godot's own options (`--gpu-index`,
+  `--rendering-method`, `--resolution`, `--fullscreen`) plus `--bm-*` after `--`, the driver's switch
+  for a second card on Linux, and `BLACKMETAL_PROFILE` / `BLACKMETAL_SAVE_DIR` in the environment. The
+  contract is written down in `blackmetal/launchopts.py`; the games read it with `kit/`.
+- **Assistant** (F3, or the ... menu): put your own API key in (Anthropic, OpenAI, or any
+  compatible server) and ask in words: *make it dark blue*, *add SuperTux from its GitHub releases*,
+  *find me a free city-builder for Linux and install it*. The assistant may read web pages and
+  GitHub releases; it only **proposes**. Each change (colours, a game entry, a plugin) is shown
+  to you in full, applied only when you approve it, and can be undone from the same window.
+  Downloads without a published checksum are marked as unverifiable. If the launcher fails to
+  start after a change, the next start turns all changes off (`--safe-mode` does it on request).
+  Your key is kept in `llm.json` in the launcher's folder, readable by you only.
+- **Catalogue and updates.** `games.json` in this repository is what every launcher reads at start
+  (blackmetal.tech/launcher/games.json is the mirror). `tools/update_catalogue.py`, run by the
+  `Catalogue` workflow every six hours, moves it to each game's latest GitHub release; a game's
+  release workflow may send `repository_dispatch` `game-released` to do it at once.
+
+## kit/
+
+The Godot addon every game carries: saves that cannot be lost (atomic writes, backups, healing,
+snapshots, export/import of everything as one `.bmsave`), the launch contract above, and the launch
+screen with the studio's banner. `kit/sync.sh GAME` installs it, `kit/test.sh` tests it under a real
+Godot. See `kit/README.md`.
+
 ## The catalogue
 
 `launcher/games.json` lists the games shipped with the launcher. On start the launcher also reads
