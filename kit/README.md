@@ -8,7 +8,7 @@ original under a real Godot.
 |---|---|
 | `bm.gd` (autoload `BM`) | reads what the launcher says (`--bm-*` arguments, `BLACKMETAL_PROFILE`), applies it before the game's own settings load; heals and snapshots saves; shows the launch screen |
 | `bm_save.gd` (`BmSave`) | atomic writes, backups, healing of damaged files, verified snapshots, export/import of the whole save set as one `.bmsave` |
-| `bm_splash.gd` (`BmSplash`) | the studio's launch screen (the logo as banner, the game's name, skip on any key) |
+| `bm_splash.gd` (`BmSplash`) | the studio's launch screen (the logo as banner, the game's name in the site's faces, skip on any key or touch; laid out for phones and ultra-wide). It carries Latin subsets of Cormorant Garamond and Alegreya Sans (OFL, licences beside them) |
 | `bm_saves_panel.gd` (`BmSavesPanel`) | the menu panel: Export, Import, snapshots to go back to |
 
 ## Putting it in a game
