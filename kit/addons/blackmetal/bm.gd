@@ -40,9 +40,12 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and not quiet:
 		BmSave.snapshot("quit", mirror_dir())
 
+## A game adds the names of its own test hooks here (before BM runs, e.g. from a tiny autoload placed above it).
+static var quiet_extra: Array = []
+
 func _is_quiet() -> bool:
 	if OS.has_environment("BM_NOSAVE") or DisplayServer.get_name() == "headless": return not OS.has_environment("BM_FORCE")
-	for k in ["CB_SMOKE", "CB_NOSAVE", "CB_FLOW", "SP_NOAUTOSAVE", "SP_SMOKE"]:
+	for k in ["CB_SMOKE", "CB_NOSAVE", "CB_NOAUTOSAVE", "CB_FLOW", "CB_QA", "CB_AUTOSTART", "CB_LEVEL", "SP_NOAUTOSAVE", "SP_SMOKE"] + quiet_extra:
 		if OS.has_environment(k): return true
 	return false
 

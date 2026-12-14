@@ -5,6 +5,7 @@ extends PanelContainer
 ## It never changes a save without telling the player what it did, and an import is checked whole before it starts.
 
 signal closed
+signal imported(result)   ## after an import or a restore (result: {ok, message, restored}); a game may reload its state here
 
 var _status: Label
 var _list: ItemList
@@ -75,5 +76,6 @@ func _restore(i: int) -> void:
 	_after_import(BmSave.import_from(str(_list.get_item_metadata(i))))
 
 func _after_import(r: Dictionary) -> void:
+	imported.emit(r)
 	_refresh()
 	_say(r.message + ("  Restart the game to load them." if r.ok else ""))

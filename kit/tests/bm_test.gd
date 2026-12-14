@@ -113,6 +113,19 @@ func run_tests() -> void:
 	ok(not BmSave.import_from("user://bm_test_export/future.bmsave").ok, "a newer format is refused")
 	ok(JSON.parse_string(get_("career.json")).level == 2, "refusals leave the saves alone")
 
+	print("skip list, temp sweep, write_config")
+	var cf := ConfigFile.new(); cf.set_value("a", "b", 1)
+	ok(BmSave.write_config(BmSave.root + "cfgtest.cfg", cf), "write_config writes atomically")
+	FileAccess.open(BmSave.root + "junk.json.tmp", FileAccess.WRITE).store_string("half")
+	BmSave.skip = ["guarded.json"]
+	put("guarded.json", '{"g": 1}')
+	var gf := FileAccess.open(BmSave.root + "guarded.json", FileAccess.WRITE); gf.store_string("{bad"); gf.close()
+	BmSave.heal()
+	ok(not FileAccess.file_exists(BmSave.root + "junk.json.tmp"), "a leftover .tmp is swept")
+	ok(get_("guarded.json") == "{bad", "a skipped file is not touched by heal")
+	BmSave.skip = []
+	DirAccess.remove_absolute(BmSave.g(BmSave.root + "guarded.json"))
+
 	print("snapshots rotate and do not repeat")
 	var n0 := BmSave.snapshots().size()
 	BmSave.snapshot("a"); var n1 := BmSave.snapshots().size()

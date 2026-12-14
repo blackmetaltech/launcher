@@ -7,7 +7,6 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/addons"
 cp -r "$here/addons/blackmetal" "$tmp/addons/"
 mkdir -p "$tmp/tests" && cp "$here/tests/bm_test.gd" "$tmp/tests/"
-mkdir -p "$tmp/tests" && cp "$here/tests/bm_test.gd" "$tmp/tests/"
 cat > "$tmp/project.godot" <<P
 config_version=5
 [application]

@@ -25,6 +25,12 @@ const SKIP_SUFFIXES := [".tmp", ".lock", ".log"]
 static var root := "user://"                 ## where the save set lives (tests point it elsewhere)
 static var notices: Array = []               ## sentences for the player, newest last
 static var last_error := ""
+static var heal_enabled := true              ## a game with its own healing switches this off, or lists files in skip
+static var skip: Array = []                  ## paths (relative to root) that heal() and import never touch: the game guards them itself
+
+## ConfigFile -> atomic write with backups. The usual replacement for cfg.save(path).
+static func write_config(path: String, cfg: ConfigFile, backups := BACKUPS) -> bool:
+	return write_text(path, cfg.encode_to_text(), backups)
 
 static func g(path: String) -> String: return ProjectSettings.globalize_path(path)
 static func state_dir() -> String: return root.path_join("bm")
@@ -130,9 +136,11 @@ static func is_valid_file(path: String) -> bool:
 ## Check every structured file; repair what is damaged. Returns [{file, action, from}] for what it did.
 static func heal() -> Array:
 	var done: Array = []
+	if not heal_enabled: return done
+	_sweep_temp(root, 0)
 	for rel in collect():
 		var path := root.path_join(rel)
-		if not _is_structured(rel) or is_valid_file(path): continue
+		if rel in skip or not _is_structured(rel) or is_valid_file(path): continue
 		var moved := quarantine(path)
 		var from := ""
 		for i in range(1, BACKUPS + 1):
@@ -149,6 +157,15 @@ static func heal() -> Array:
 			note("%s is damaged and no good copy exists. It was moved to %s." % [rel, g(moved)])
 			done.append({"file": rel, "action": "quarantined", "from": ""})
 	return done
+
+## A .tmp left by a write that a crash cut short is garbage (the real file is still whole): remove it.
+static func _sweep_temp(dir: String, depth: int) -> void:
+	var d := DirAccess.open(dir)
+	if d == null or depth > 6: return
+	for f in d.get_files():
+		if f.ends_with(".tmp"): d.remove(f)
+	for sub in d.get_directories():
+		if not (sub in SKIP_DIRS) and not sub.begins_with("."): _sweep_temp(dir.path_join(sub), depth + 1)
 
 static func quarantine(path: String) -> String:
 	if not FileAccess.file_exists(path): return ""
@@ -290,12 +307,13 @@ static func import_from(path: String, any_game := false) -> Dictionary:
 	var current := collect()
 	var wrote: Array = []
 	for rel in info.files:
+		if rel in skip: continue
 		if not write_bytes(root.path_join(rel), info.files[rel], 1):
 			if before != "": _restore_all(before)
 			return {"ok": false, "message": "Importing stopped (%s). Your saves were put back as they were." % last_error, "restored": 0}
 		wrote.append(rel)
 	for rel in current:
-		if not (rel in info.files):
+		if not (rel in info.files) and not (rel in skip):
 			DirAccess.remove_absolute(g(root.path_join(rel)))
 	_last_set = ""
 	return {"ok": true, "message": "Imported %d files from %s." % [wrote.size(), info.manifest.get("created", "that file")], "restored": wrote.size()}
