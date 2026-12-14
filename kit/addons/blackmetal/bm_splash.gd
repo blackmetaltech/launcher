@@ -101,22 +101,32 @@ func _set_type(l: Label, font: Font, px: float, track: float) -> Vector2:
 
 ## Everything is placed from the viewport's own size (which is not the window's, in a game that stretches its canvas).
 func _layout() -> void:
-	var view := get_viewport().get_visible_rect().size
-	if view.x < 1.0 or view.y < 1.0: return
+	var full := get_viewport().get_visible_rect().size
+	if full.x < 1.0 or full.y < 1.0: return
+	# The black covers the whole screen; the card keeps clear of the notch and the rounded corners.
+	var safe: Dictionary = BM.safe_margins()
+	var origin := Vector2(float(safe.left), float(safe.top))
+	var view: Vector2 = (full - origin - Vector2(float(safe.right), float(safe.bottom))).max(Vector2.ONE)
 	var upright := view.y > view.x
 	# The banner: most of a phone's width, never so tall that the card crowds a short or very wide screen.
-	var w: float = minf(view.x * (0.8 if upright else 0.62), view.y * 0.82)
+	# A phone on its side is short: there the card may fill more of the height, or the banner is a stamp.
+	var mobile: bool = BM.is_mobile()
+	var d: float = BM.dp() if mobile else 0.0
+	var short_phone := mobile and not upright and view.y < 500.0 * d
+	var w: float = minf(view.x * (0.8 if upright else 0.62), view.y * (1.1 if short_phone else 0.82))
 	var u := w / 590.0  # 1 at 1280 x 720: every gap below is in this unit
 	# Type: follows the banner, and is larger on a phone, which is held close but counts many pixels to the inch.
-	var t := u * (1.5 if OS.has_feature("mobile") else 1.0)
+	var t := u * (1.5 if mobile else 1.0)
 	if upright: t = maxf(t, view.x / 540.0)
-	var title_px := maxf(MIN_TEXT * 1.6, 40.0 * t)
+	# On a phone the least sizes are in dp, so a dense screen or a stretched canvas does not make the line a hair.
+	var least := maxf(MIN_TEXT, 12.0 * d)
+	var title_px := maxf(least * 1.6, 40.0 * t)
 	var title_size := _set_type(_title, _title_font, title_px, TITLE_TRACK)
 	var room := view.x * 0.9
 	if title_size.x > room:  # a long name: smaller, down to the least size, never off the screen
-		title_px = maxf(MIN_TEXT * 1.3, title_px * room / title_size.x)
+		title_px = maxf(least * 1.3, title_px * room / title_size.x)
 		title_size = _set_type(_title, _title_font, title_px, TITLE_TRACK)
-	var by_px := maxf(MIN_TEXT, 13.0 * t)
+	var by_px := maxf(least, 13.0 * t)
 	var by_size := _set_type(_by, _by_font, by_px, BY_TRACK)
 	if by_size.x > room:
 		by_size = _set_type(_by, _by_font, by_px, BY_TRACK * 0.4)
@@ -127,8 +137,8 @@ func _layout() -> void:
 	var thick := maxf(1.0, round(u))
 	var total := logo_h + gap_rule + thick + gap_title + title_size.y + gap_by + by_size.y
 	# A little above the middle: a card set at the exact centre looks as if it has slipped.
-	var y := round((view.y - total) * 0.46)
-	var cx := view.x * 0.5
+	var y: float = origin.y + roundf((view.y - total) * 0.46)
+	var cx: float = origin.x + view.x * 0.5
 	_logo.size = Vector2(w, logo_h)
 	_logo.position = Vector2(round(cx - w * 0.5), y)
 	_logo.pivot_offset = _logo.size * 0.5

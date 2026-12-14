@@ -25,7 +25,7 @@ var started := false
 func _process(_delta: float) -> bool:
 	if not started:
 		started = true
-		run_tests()
+		run_tests()   # a coroutine: the panel checks wait for frames
 	return false
 
 func run_tests() -> void:
@@ -142,6 +142,106 @@ func run_tests() -> void:
 	if bm != null:
 		ok(bm.settings.get("quality") == "low" and int(bm.settings.get("vsync", 1)) == 0 and is_equal_approx(float(bm.settings.get("render_scale", 0)), 0.75), "--bm-* arguments are read")
 		ok(bm.slug() == "kittest", "the slug is the project's name")
+
+	if bm != null:
+		print("phones and tablets")
+		var sm: Dictionary = bm.safe_margins()
+		ok(sm.keys().size() == 4 and sm.left == 0.0 and sm.top == 0.0 and sm.right == 0.0 and sm.bottom == 0.0, "safe_margins is all zero off a phone")
+		ok(bm.safe_rect() == get_root().get_visible_rect(), "safe_rect is then the whole viewport")
+		ok(not bm.is_mobile() and bm.form() == "desktop" and bm.dp() == 1.0, "a desktop is a desktop")
+		ok(bm.has_signal("back_requested") and bm.has_signal("focus_lost") and bm.has_signal("focus_gained"), "the signals are there")
+		var seen := {"back": 0, "lost": 0, "gained": 0}
+		bm.back_requested.connect(func(): seen.back += 1)
+		bm.focus_lost.connect(func(): seen.lost += 1)
+		bm.focus_gained.connect(func(): seen.gained += 1)
+		bm.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+		ok(seen.back == 1, "Back reaches the game as back_requested")
+		bm.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+		bm.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+		ok(seen.lost == 1, "focus out and pause together are one focus_lost")
+		bm.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+		bm.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+		ok(seen.gained == 1 and seen.lost == 1, "and one focus_gained on the way back")
+		# going to the background snapshots the saves (BM is quiet in a test run: switch that off for a moment)
+		put("pause.json", '{"p": 1}')
+		var had := BmSave.snapshots().size()
+		bm.quiet = false; bm._pause_snap_at = -1.0e12
+		bm.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+		var newest: String = BmSave.snapshots()[0].name if BmSave.snapshots().size() > 0 else ""
+		ok("pause" in newest, "going to the background takes a snapshot")
+		put("pause.json", '{"p": 2}')
+		bm.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+		bm.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+		var again := 0
+		for s in BmSave.snapshots(): if "pause" in s.name: again += 1
+		ok(again == 1, "but not again within the same half minute")
+		bm.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+		bm.quiet = true
+		ok(bm.msaa_for(8, true) == 2 and bm.msaa_for(4, true) == 2 and bm.msaa_for(2, true) == 2 and bm.msaa_for(0, true) == 0, "a phone gets 2x MSAA at most")
+		ok(bm.msaa_for(8, false) == 8 and bm.msaa_for(3, false) == 0, "a desktop gets what was asked")
+		ok(bm.scaling_for("high", true) == Viewport.SCALING_3D_MODE_BILINEAR and bm.scaling_for("high", false) == Viewport.SCALING_3D_MODE_FSR2, "no FSR2 on a phone")
+
+		print("the saves panel")
+		# loaded here, not named: a -s script is compiled before the BM autoload has its name, and the panel uses it
+		var Panel: GDScript = load("res://addons/blackmetal/bm_saves_panel.gd")
+		var sizes := [Vector2i(1280, 720), Vector2i(720, 1280), Vector2i(1080, 2400), Vector2i(844, 390), Vector2i(2560, 1600)]
+		for mode in ["", "phone", "tablet"]:
+			OS.set_environment("BM_FORCE_MOBILE", mode)
+			for sz: Vector2i in sizes:
+				if (mode == "tablet") != (sz == Vector2i(2560, 1600)) and mode != "": continue
+				get_root().size = sz
+				await process_frame
+				var panel: Control = Panel.open(get_root())
+				await process_frame
+				await process_frame
+				var view := get_root().get_visible_rect()
+				var pr: Rect2 = panel.get_global_rect()
+				var inside := view.grow(1.0).encloses(pr) and pr.size.x >= 64.0 and pr.size.y >= 64.0
+				var targets := true
+				if mode != "":
+					for b in panel.find_children("*", "Button", true, false):
+						if (b as Button).size.y < Panel.TOUCH_DP - 0.5: targets = false
+				var folder := false
+				for b in panel.find_children("*", "Button", true, false): if "folder" in (b as Button).text: folder = true
+				ok(inside and targets and folder == (mode == ""), "builds at %dx%d as %s (%dx%d)" % [sz.x, sz.y, mode if mode != "" else "desktop", pr.size.x, pr.size.y])
+				if mode == "phone" and sz == Vector2i(720, 1280):
+					ok(bm.is_mobile() and bm.form() == "phone", "BM_FORCE_MOBILE makes a phone of it")
+					var before_back: int = seen.back
+					bm.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+					await process_frame
+					await process_frame
+					ok(not is_instance_valid(panel) and seen.back == before_back, "Back closes the panel and the game does not hear of it")
+					panel = Panel.open(get_root())
+					await process_frame
+					panel._export()
+					var made: String = Panel.exports_dir().path_join(Panel.export_name())
+					ok(FileAccess.file_exists(made) and BmSave.inspect(made).ok, "Export on a phone writes a checked file into bm/exports")
+					ok(BmSave.g(made) in panel._status.text, "and says exactly where")
+					panel._import()
+					ok(BmSave.g(Panel.imports_dir()) in panel._status.text, "Import with nothing to import says where to put a file")
+					DirAccess.make_dir_recursive_absolute(BmSave.g(Panel.imports_dir()))
+					DirAccess.copy_absolute(BmSave.g(made), BmSave.g(Panel.imports_dir().path_join("mine.bmsave")))
+					put("career.json", '{"level": 77}')
+					panel._import()
+					await process_frame
+					var offered: Array = panel._pick.get_children().filter(func(c): return c is Button and not c.is_queued_for_deletion())
+					ok(offered.size() == 1 and (offered[0] as Button).text == "mine.bmsave", "a file put there is offered")
+					var got_r := {}
+					panel.imported.connect(func(res): got_r.merge(res))
+					(offered[0] as Button).pressed.emit()
+					ok(got_r.get("ok", false) and JSON.parse_string(get_("career.json")).level != 77, "and choosing it imports it")
+				if is_instance_valid(panel):
+					var ev := InputEventKey.new(); ev.keycode = KEY_ESCAPE; ev.pressed = true
+					panel._unhandled_input(ev)
+					await process_frame
+					await process_frame
+					if is_instance_valid(panel): ok(false, "Esc closes the panel")
+		OS.set_environment("BM_FORCE_MOBILE", "")
+		var local: String = Panel.export_local("named.bmsave")
+		ok(local == BmSave.root.path_join("bm/exports/named.bmsave") and FileAccess.file_exists(local), "export_local writes to bm/exports under the save root")
+		var leaked := false
+		for rel in BmSave.collect(): if rel.begins_with("bm/"): leaked = true
+		ok(not leaked, "exports and imports are never part of the save set")
 
 	wipe(BmSave.root); wipe("user://bm_test_export")
 	print("%d checks, %d failed" % [checks, fails])

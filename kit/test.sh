@@ -18,5 +18,5 @@ BM="*res://addons/blackmetal/bm.gd"
 P
 GODOT=${GODOT:-godot}
 HOME="$tmp/home" XDG_DATA_HOME="$tmp/data" "$GODOT" --headless --path "$tmp" --import >/dev/null 2>&1 || true
-HOME="$tmp/home" XDG_DATA_HOME="$tmp/data" "$GODOT" --headless --path "$tmp" -s res://tests/bm_test.gd -- --bm-quality=low --bm-vsync=0 --bm-scale=0.75 2>&1 | grep -v "^Godot Engine\|^$\|len == 0\|^   at: "
+HOME="$tmp/home" XDG_DATA_HOME="$tmp/data" timeout ${BM_TEST_TIMEOUT:-300} "$GODOT" --headless --path "$tmp" -s res://tests/bm_test.gd -- --bm-quality=low --bm-vsync=0 --bm-scale=0.75 2>&1 | grep -v "^Godot Engine\|^$\|len == 0\|^   at: "
 exit ${PIPESTATUS[0]}
