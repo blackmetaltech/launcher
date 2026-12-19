@@ -70,28 +70,28 @@
       ],
       "builds": {
         "linux-x86_64": {
-          "version": "0.6.0",
-          "url": "https://github.com/blackmetaltech/spikes/releases/download/v0.6.0/spike-linux-x86_64.zip",
-          "size": 54785116,
-          "sha256": "ea05ba3a085b518cbd19cde9fbd9dd6c0afc855489e858d9949186c8ba48e07c",
+          "version": "0.6.1",
+          "url": "https://github.com/blackmetaltech/spikes/releases/download/v0.6.1/spike-linux-x86_64.zip",
+          "size": 54797435,
+          "sha256": "2f9689ce1b4ab765255af201ff29f3aa0619e70e255fb9e4cd97fcdbf06a6061",
           "exec": [
             "spike-run"
           ]
         },
         "macos-arm64": {
-          "version": "0.6.0",
-          "url": "https://github.com/blackmetaltech/spikes/releases/download/v0.6.0/spike-macos-arm64.zip",
-          "size": 45593409,
-          "sha256": "7a715fd60144041e03998fdbf7ccf4582a5fd80425bdd320ff018a7e00902522",
+          "version": "0.6.1",
+          "url": "https://github.com/blackmetaltech/spikes/releases/download/v0.6.1/spike-macos-arm64.zip",
+          "size": 46134849,
+          "sha256": "60fe4fb7f3dd41bcacca3d37e4905789e2e441a5b080d5ee653b9a3b72c5baff",
           "exec": [
             "Spike.app/Contents/MacOS/Spike"
           ]
         },
         "windows-x86_64": {
-          "version": "0.6.0",
-          "url": "https://github.com/blackmetaltech/spikes/releases/download/v0.6.0/spike-windows-x86_64.zip",
-          "size": 65798378,
-          "sha256": "b2dfca81357617b7186f792e11b20a4a38d469c36e0e464ca5279a5f5971a689",
+          "version": "0.6.1",
+          "url": "https://github.com/blackmetaltech/spikes/releases/download/v0.6.1/spike-windows-x86_64.zip",
+          "size": 66471940,
+          "sha256": "26ee22e83e397fe840cf2de5a7d3cd0c16682c9357c44e0b1f572de828c3a402",
           "exec": [
             "Spike.exe"
           ]
@@ -251,37 +251,37 @@
       ],
       "builds": {
         "linux-x86_64": {
-          "version": "0.7.0",
-          "url": "https://github.com/blackmetaltech/circuits/releases/download/v0.7.0/CIRCUITS-v0.7.0-linux.tar.gz",
-          "size": 97141115,
-          "sha256": "904f9c5fa2547b8a468474a9a37443e98e381c785b3e3ce27f441dad92f3cf2e",
+          "version": "0.7.1",
+          "url": "https://github.com/blackmetaltech/circuits/releases/download/v0.7.1/CIRCUITS-v0.7.1-linux.tar.gz",
+          "size": 97134919,
+          "sha256": "cd2137d77cdb1c6dc3d34640b209d6df4d369dc854e82e109ed681c28948bd3e",
           "exec": [
             "node-circuits.sh"
           ]
         },
         "macos-arm64": {
-          "version": "0.7.0",
-          "url": "https://github.com/blackmetaltech/circuits/releases/download/v0.7.0/CIRCUITS-v0.7.0-macos.zip",
-          "size": 159348691,
-          "sha256": "b793e9a9ef12a21e2e642c69e46d03f6bb105e3c2c5cb6f1afa069e411d9f712",
+          "version": "0.7.1",
+          "url": "https://github.com/blackmetaltech/circuits/releases/download/v0.7.1/CIRCUITS-v0.7.1-macos.zip",
+          "size": 159349183,
+          "sha256": "4959e31bd62823c89f99ec279360a81911f026c8f86c943198592aed41841764",
           "exec": [
             "CIRCUITS.app/Contents/MacOS/CIRCUITS"
           ]
         },
         "macos-x86_64": {
-          "version": "0.7.0",
-          "url": "https://github.com/blackmetaltech/circuits/releases/download/v0.7.0/CIRCUITS-v0.7.0-macos.zip",
-          "size": 159348691,
-          "sha256": "b793e9a9ef12a21e2e642c69e46d03f6bb105e3c2c5cb6f1afa069e411d9f712",
+          "version": "0.7.1",
+          "url": "https://github.com/blackmetaltech/circuits/releases/download/v0.7.1/CIRCUITS-v0.7.1-macos.zip",
+          "size": 159349183,
+          "sha256": "4959e31bd62823c89f99ec279360a81911f026c8f86c943198592aed41841764",
           "exec": [
             "CIRCUITS.app/Contents/MacOS/CIRCUITS"
           ]
         },
         "windows-x86_64": {
-          "version": "0.7.0",
-          "url": "https://github.com/blackmetaltech/circuits/releases/download/v0.7.0/CIRCUITS-v0.7.0-windows.zip",
-          "size": 96025818,
-          "sha256": "cbc6857c612aaf96b2cc1ae195bc73d0e72fdefb21f882a82cefcce410acbd9b",
+          "version": "0.7.1",
+          "url": "https://github.com/blackmetaltech/circuits/releases/download/v0.7.1/CIRCUITS-v0.7.1-windows.zip",
+          "size": 96026662,
+          "sha256": "c6c5f74ea6dbc486bf30f06f4355434f87ec5d7f6668d3b98693859e47ae411f",
           "exec": [
             "CIRCUITS.exe"
           ]
